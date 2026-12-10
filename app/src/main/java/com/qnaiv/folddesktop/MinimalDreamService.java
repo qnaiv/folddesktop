@@ -72,6 +72,10 @@ public class MinimalDreamService extends DreamService {
     @Override
     public void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (!MinimalOptionsActivity.isSleepEnabled(this)) {
+            finish();
+            return;
+        }
         setInteractive(false);
         setFullscreen(true);
         setScreenBright(false);
@@ -233,6 +237,10 @@ public class MinimalDreamService extends DreamService {
     @Override
     public void onDreamingStarted() {
         super.onDreamingStarted();
+        if (!MinimalOptionsActivity.isSleepEnabled(this)) {
+            finish();
+            return;
+        }
         updateDisplay();
         refreshNewsIfNeeded();
     }
