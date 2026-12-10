@@ -39,6 +39,7 @@
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
+        <activity android:exported="true" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.NewsActivity" android:theme="@style/Theme.FoldDesktop"/>
         <service android:exported="false" android:name="com.qnaiv.folddesktop.OverlayDockService"/>
         <service android:exported="false" android:foregroundServiceType="specialUse" android:name="com.qnaiv.folddesktop.FocusGuardService">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled app usage limits and night-time restriction guard"/>
