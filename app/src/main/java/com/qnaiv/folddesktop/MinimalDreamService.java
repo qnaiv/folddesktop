@@ -93,14 +93,14 @@ public class MinimalDreamService extends DreamService {
 
         dayOfWeekView = new TextView(this);
         dayOfWeekView.setTextColor(Color.BLACK);
-        dayOfWeekView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        dayOfWeekView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         dayOfWeekView.setTypeface(Typeface.DEFAULT_BOLD);
         dayOfWeekView.setLetterSpacing(0.16f);
         dateCol.addView(dayOfWeekView);
 
         dateView = new TextView(this);
         dateView.setTextColor(Color.BLACK);
-        dateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f);
+        dateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 48f);
         dateView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         dateView.setLetterSpacing(-0.04f);
         dateView.setFontFeatureSettings("tnum");
@@ -116,14 +116,14 @@ public class MinimalDreamService extends DreamService {
 
         weatherMainView = new TextView(this);
         weatherMainView.setTextColor(Color.BLACK);
-        weatherMainView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+        weatherMainView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f);
         weatherMainView.setTypeface(Typeface.DEFAULT_BOLD);
         weatherMainView.setGravity(Gravity.END);
         weatherCol.addView(weatherMainView);
 
         weatherSubView = new TextView(this);
         weatherSubView.setTextColor(0xFF222222);
-        weatherSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        weatherSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         weatherSubView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         weatherSubView.setGravity(Gravity.END);
         weatherSubView.setPadding(0, dp(2), 0, 0);
@@ -131,7 +131,7 @@ public class MinimalDreamService extends DreamService {
 
         sunTimesView = new TextView(this);
         sunTimesView.setTextColor(0xFF444444);
-        sunTimesView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        sunTimesView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         sunTimesView.setFontFeatureSettings("tnum");
         sunTimesView.setGravity(Gravity.END);
         sunTimesView.setPadding(0, dp(2), 0, 0);
@@ -171,7 +171,7 @@ public class MinimalDreamService extends DreamService {
         TextView legendView = new TextView(this);
         legendView.setText("◤集中  ◢習慣  太枠=今日");
         legendView.setTextColor(0xFF555555);
-        legendView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        legendView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         leftCol.addView(legendView);
 
         bottomCols.addView(leftCol, new LinearLayout.LayoutParams(
@@ -191,7 +191,7 @@ public class MinimalDreamService extends DreamService {
         rightCol.addView(makeSectionLabel("POMODORO"));
         pomoScoreView = new TextView(this);
         pomoScoreView.setTextColor(Color.BLACK);
-        pomoScoreView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f);
+        pomoScoreView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
         pomoScoreView.setTypeface(Typeface.DEFAULT_BOLD);
         pomoScoreView.setFontFeatureSettings("tnum");
         pomoScoreView.setIncludeFontPadding(false);
@@ -199,7 +199,7 @@ public class MinimalDreamService extends DreamService {
 
         pomoSubView = new TextView(this);
         pomoSubView.setTextColor(0xFF444444);
-        pomoSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        pomoSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         pomoSubView.setFontFeatureSettings("tnum");
         pomoSubView.setPadding(0, dp(2), 0, dp(14));
         rightCol.addView(pomoSubView);
@@ -207,7 +207,7 @@ public class MinimalDreamService extends DreamService {
         rightCol.addView(makeSectionLabel("HABITS"));
         habitScoreView = new TextView(this);
         habitScoreView.setTextColor(Color.BLACK);
-        habitScoreView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f);
+        habitScoreView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
         habitScoreView.setTypeface(Typeface.DEFAULT_BOLD);
         habitScoreView.setFontFeatureSettings("tnum");
         habitScoreView.setIncludeFontPadding(false);
@@ -215,7 +215,7 @@ public class MinimalDreamService extends DreamService {
 
         habitSubView = new TextView(this);
         habitSubView.setTextColor(0xFF444444);
-        habitSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        habitSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         habitSubView.setFontFeatureSettings("tnum");
         habitSubView.setPadding(0, dp(2), 0, 0);
         rightCol.addView(habitSubView);
@@ -257,7 +257,7 @@ public class MinimalDreamService extends DreamService {
         TextView tv = new TextView(this);
         tv.setText(title);
         tv.setTextColor(0xFF333333);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setLetterSpacing(0.14f);
         tv.setPadding(0, 0, 0, dp(4));
@@ -397,7 +397,7 @@ public class MinimalDreamService extends DreamService {
             TextView numView = new TextView(this);
             numView.setText(String.format(Locale.US, "%02d", i + 1));
             numView.setTextColor(0xFF555555);
-            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             numView.setTypeface(Typeface.DEFAULT_BOLD);
             numView.setFontFeatureSettings("tnum");
             row.addView(numView, new LinearLayout.LayoutParams(
@@ -406,7 +406,7 @@ public class MinimalDreamService extends DreamService {
             TextView titleView = new TextView(this);
             titleView.setText(items.get(i));
             titleView.setTextColor(Color.BLACK);
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
             titleView.setTypeface(mediumTf);
             titleView.setLineSpacing(dp(2), 1.0f);
             titleView.setMaxLines(2);
