@@ -40,9 +40,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Zero-Realtime Static E-Ink DreamService:
- * Daily Edition (Date, Weather, Sunrise/Sunset, Top News) + Fold Desktop's E-Ink Grass Graph
- * (each cell combines Focus upper-left triangle + Habit lower-right triangle).
+ * Dense, crisp Swiss-editorial E-Ink DreamService:
+ * - Bold/medium E-Ink typography (no washed-out thin strokes, no empty spacer void)
+ * - WMO weather code decoding + sunrise/sunset
+ * - 5 Yahoo News headlines
+ * - Full-width 12-week Fold Desktop E-Ink Grass Graph (Focus + Habits)
  */
 public class MinimalDreamService extends DreamService {
 
@@ -51,7 +53,7 @@ public class MinimalDreamService extends DreamService {
     private static final String KEY_NEWS_JSON = "news_titles_json";
     private static final String KEY_NEWS_AT = "news_fetched_at";
     private static final long NEWS_CACHE_MS = 60L * 60L * 1000L;
-    private static final int GRASS_WEEKS = 10;
+    private static final int GRASS_WEEKS = 12;
 
     private TextView dayOfWeekView;
     private TextView dateView;
@@ -76,11 +78,11 @@ public class MinimalDreamService extends DreamService {
         setFullscreen(true);
         setScreenBright(false);
 
-        int padH = dp(20);
+        int padH = dp(18);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
-        root.setPadding(padH, dp(20), padH, dp(16));
+        root.setPadding(padH, dp(18), padH, dp(14));
 
         // Header: FRIDAY / 12.11 (left) + Weather & Sunrise/Sunset (right)
         LinearLayout header = new LinearLayout(this);
@@ -92,16 +94,16 @@ public class MinimalDreamService extends DreamService {
         dateCol.setOrientation(LinearLayout.VERTICAL);
 
         dayOfWeekView = new TextView(this);
-        dayOfWeekView.setTextColor(0xFF555555);
-        dayOfWeekView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        dayOfWeekView.setTextColor(Color.BLACK);
+        dayOfWeekView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         dayOfWeekView.setTypeface(Typeface.DEFAULT_BOLD);
-        dayOfWeekView.setLetterSpacing(0.14f);
+        dayOfWeekView.setLetterSpacing(0.16f);
         dateCol.addView(dayOfWeekView);
 
         dateView = new TextView(this);
         dateView.setTextColor(Color.BLACK);
-        dateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 40f);
-        dateView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        dateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f);
+        dateView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         dateView.setLetterSpacing(-0.04f);
         dateView.setFontFeatureSettings("tnum");
         dateView.setIncludeFontPadding(false);
@@ -116,21 +118,22 @@ public class MinimalDreamService extends DreamService {
 
         weatherMainView = new TextView(this);
         weatherMainView.setTextColor(Color.BLACK);
-        weatherMainView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        weatherMainView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
         weatherMainView.setTypeface(Typeface.DEFAULT_BOLD);
         weatherMainView.setGravity(Gravity.END);
         weatherCol.addView(weatherMainView);
 
         weatherSubView = new TextView(this);
-        weatherSubView.setTextColor(0xFF444444);
-        weatherSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        weatherSubView.setTextColor(0xFF222222);
+        weatherSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        weatherSubView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         weatherSubView.setGravity(Gravity.END);
         weatherSubView.setPadding(0, dp(2), 0, 0);
         weatherCol.addView(weatherSubView);
 
         sunTimesView = new TextView(this);
-        sunTimesView.setTextColor(0xFF555555);
-        sunTimesView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        sunTimesView.setTextColor(0xFF444444);
+        sunTimesView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         sunTimesView.setFontFeatureSettings("tnum");
         sunTimesView.setGravity(Gravity.END);
         sunTimesView.setPadding(0, dp(2), 0, 0);
@@ -138,34 +141,30 @@ public class MinimalDreamService extends DreamService {
 
         header.addView(weatherCol);
         root.addView(header);
-        root.addView(makeRule(dp(1), Color.BLACK, dp(8)));
+        root.addView(makeRule(dp(1), Color.BLACK, dp(10)));
 
-        // TOP NEWS section
+        // TOP NEWS section (fills middle naturally without empty void)
         root.addView(makeSectionLabel("TOP NEWS"));
         newsContainer = new LinearLayout(this);
         newsContainer.setOrientation(LinearLayout.VERTICAL);
-        root.addView(newsContainer);
-
-        // Flexible spacer
-        View spacer = new View(this);
-        root.addView(spacer, new LinearLayout.LayoutParams(
+        root.addView(newsContainer, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // E-INK GRASS GRAPH (10 weeks: Focus upper-left + Habit lower-right)
-        root.addView(makeRule(dp(1), Color.BLACK, dp(8)));
+        // E-INK GRASS GRAPH (full-width 12 weeks)
+        root.addView(makeRule(dp(1), Color.BLACK, dp(10)));
         LinearLayout grassHeader = new LinearLayout(this);
         grassHeader.setOrientation(LinearLayout.HORIZONTAL);
         grassHeader.setGravity(Gravity.CENTER_VERTICAL);
         grassHeader.setPadding(0, 0, 0, dp(6));
 
-        TextView grassTitle = makeSectionLabel("FOCUS × HABITS (10W)");
+        TextView grassTitle = makeSectionLabel("FOCUS × HABITS (12W)");
         grassTitle.setPadding(0, 0, 0, 0);
         grassHeader.addView(grassTitle, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         grassSummaryView = new TextView(this);
         grassSummaryView.setTextColor(Color.BLACK);
-        grassSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        grassSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         grassSummaryView.setTypeface(Typeface.DEFAULT_BOLD);
         grassSummaryView.setFontFeatureSettings("tnum");
         grassHeader.addView(grassSummaryView);
@@ -173,14 +172,15 @@ public class MinimalDreamService extends DreamService {
 
         grassGraphView = new GrassGraphView(this);
         LinearLayout.LayoutParams grassLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(148));
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
         grassLp.bottomMargin = dp(6);
         root.addView(grassGraphView, grassLp);
 
         TextView legendView = new TextView(this);
         legendView.setText("◤ 集中(左上)   ◢ 習慣(右下: 斜線=一部 / 塗=全完了)   太枠=今日");
-        legendView.setTextColor(0xFF555555);
-        legendView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        legendView.setTextColor(0xFF444444);
+        legendView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         root.addView(legendView);
 
         setContentView(root);
@@ -214,8 +214,8 @@ public class MinimalDreamService extends DreamService {
     private TextView makeSectionLabel(String title) {
         TextView tv = new TextView(this);
         tv.setText(title);
-        tv.setTextColor(0xFF555555);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        tv.setTextColor(0xFF333333);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setLetterSpacing(0.14f);
         tv.setPadding(0, 0, 0, dp(4));
@@ -247,12 +247,13 @@ public class MinimalDreamService extends DreamService {
             }
             JSONObject o = new JSONObject(raw);
             double cur = o.optDouble("cur", Double.NaN);
-            String label = o.optString("label", "");
+            int code = o.optInt("code", -1);
+            String cond = decodeWmoCode(code);
             if (!Double.isNaN(cur)) {
                 String temp = String.format(Locale.US, "%.0f°", cur);
-                weatherMainView.setText(label.isEmpty() ? temp : (temp + " " + label));
+                weatherMainView.setText(cond.isEmpty() ? temp : (temp + " " + cond));
             } else {
-                weatherMainView.setText(label.isEmpty() ? "--°" : label);
+                weatherMainView.setText(cond.isEmpty() ? "--°" : cond);
             }
 
             JSONArray days = o.optJSONArray("days");
@@ -280,7 +281,21 @@ public class MinimalDreamService extends DreamService {
         }
     }
 
-    /** Offline sunrise/sunset approximation (Tokyo default: 35.68N, 139.77E). */
+    private String decodeWmoCode(int code) {
+        if (code == 0) return "快晴";
+        if (code == 1) return "晴";
+        if (code == 2) return "晴時々曇";
+        if (code == 3) return "曇";
+        if (code == 45 || code == 48) return "霧";
+        if (code >= 51 && code <= 57) return "霧雨";
+        if (code >= 61 && code <= 67) return "雨";
+        if (code >= 71 && code <= 77) return "雪";
+        if (code >= 80 && code <= 82) return "にわか雨";
+        if (code >= 85 && code <= 86) return "雪";
+        if (code >= 95) return "雷雨";
+        return "";
+    }
+
     private String computeSunTimesText() {
         try {
             Calendar cal = Calendar.getInstance();
@@ -324,41 +339,43 @@ public class MinimalDreamService extends DreamService {
         if (items.isEmpty()) {
             TextView empty = new TextView(this);
             empty.setText("ニュースを読み込み中…");
-            empty.setTextColor(0xFF555555);
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            empty.setTextColor(0xFF444444);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
             newsContainer.addView(empty);
             return;
         }
-        int count = Math.min(items.size(), 3);
+        int count = Math.min(items.size(), 5);
+        Typeface mediumTf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         for (int i = 0; i < count; i++) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.TOP);
-            row.setPadding(0, dp(5), 0, dp(5));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
 
             TextView numView = new TextView(this);
             numView.setText(String.format(Locale.US, "%02d", i + 1));
-            numView.setTextColor(0xFF666666);
-            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            numView.setTextColor(0xFF555555);
+            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             numView.setTypeface(Typeface.DEFAULT_BOLD);
             numView.setFontFeatureSettings("tnum");
-            numView.setPadding(0, dp(2), 0, 0);
             row.addView(numView, new LinearLayout.LayoutParams(
-                    dp(22), LinearLayout.LayoutParams.WRAP_CONTENT));
+                    dp(26), LinearLayout.LayoutParams.WRAP_CONTENT));
 
             TextView titleView = new TextView(this);
             titleView.setText(items.get(i));
             titleView.setTextColor(Color.BLACK);
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            titleView.setTypeface(mediumTf);
             titleView.setLineSpacing(dp(2), 1.0f);
             titleView.setMaxLines(2);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(titleView, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            newsContainer.addView(row);
+            newsContainer.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
             if (i < count - 1) {
-                newsContainer.addView(makeRule(1, 0xFFE2E2E2, 0));
+                newsContainer.addView(makeRule(1, 0xFFDCDCDC, 0));
             }
         }
     }
@@ -395,7 +412,6 @@ public class MinimalDreamService extends DreamService {
                     }
                 }
             }
-            // Ensure today's live pmSets is reflected even before session flush
             if (todayPomoSets > setsByDay.getOrDefault(todayStr, 0)) {
                 setsByDay.put(todayStr, todayPomoSets);
             }
@@ -531,14 +547,9 @@ public class MinimalDreamService extends DreamService {
         return titles;
     }
 
-    /**
-     * Faithful port of Fold Desktop's E2Grass / E2GrassCell:
-     * Each day cell is split diagonally:
-     * - Upper-left triangle = Focus level (0..4: horizontal bars or solid fill)
-     * - Lower-right triangle = Habit stage (0..2: diagonal hatch or solid fill)
-     */
+    /** Full-width E-Ink Grass Graph (12 weeks x 7 days). */
     private static final class GrassGraphView extends View {
-        private int weeks = 10;
+        private int weeks = 12;
         private String todayStr = "";
         private Map<String, Integer> focusLevels = new HashMap<>();
         private Map<String, Integer> habitStages = new HashMap<>();
@@ -559,11 +570,11 @@ public class MinimalDreamService extends DreamService {
 
             borderNormal.setStyle(Paint.Style.STROKE);
             borderNormal.setColor(Color.BLACK);
-            borderNormal.setStrokeWidth(1.2f * d);
+            borderNormal.setStrokeWidth(1.4f * d);
 
             borderToday.setStyle(Paint.Style.STROKE);
             borderToday.setColor(Color.BLACK);
-            borderToday.setStrokeWidth(2.2f * d);
+            borderToday.setStrokeWidth(2.4f * d);
 
             hatchPaint.setStyle(Paint.Style.STROKE);
             hatchPaint.setColor(Color.BLACK);
@@ -576,7 +587,18 @@ public class MinimalDreamService extends DreamService {
             this.todayStr = todayStr;
             this.focusLevels = focusLevels;
             this.habitStages = habitStages;
+            requestLayout();
             invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int w = MeasureSpec.getSize(widthMeasureSpec);
+            float d = getResources().getDisplayMetrics().density;
+            float gap = 2.5f * d;
+            float cell = Math.max(4f, (w - gap * (weeks - 1)) / weeks);
+            int h = Math.round(cell * 7f + gap * 6f);
+            setMeasuredDimension(w, h);
         }
 
         @Override
@@ -584,17 +606,11 @@ public class MinimalDreamService extends DreamService {
             float d = getResources().getDisplayMetrics().density;
             float gap = 2.5f * d;
             float totalW = getWidth();
-            float totalH = getHeight();
-            float cellW = (totalW - gap * (weeks - 1)) / weeks;
-            float cellH = (totalH - gap * 6f) / 7f;
-            float cell = Math.min(cellW, cellH);
+            float cell = (totalW - gap * (weeks - 1)) / weeks;
             if (cell <= 2f) return;
 
-            float gridW = cell * weeks + gap * (weeks - 1);
-            float offsetX = (totalW - gridW) / 2f;
-
             Calendar cal = Calendar.getInstance();
-            int dow = cal.get(Calendar.DAY_OF_WEEK); // 1=Sun..7=Sat
+            int dow = cal.get(Calendar.DAY_OF_WEEK);
             cal.add(Calendar.DAY_OF_YEAR, -(dow - 1) - ((weeks - 1) * 7));
 
             for (int w = 0; w < weeks; w++) {
@@ -604,7 +620,7 @@ public class MinimalDreamService extends DreamService {
                     int habit = habitStages.getOrDefault(ds, 0);
                     boolean isToday = ds.equals(todayStr);
 
-                    float x = offsetX + w * (cell + gap);
+                    float x = w * (cell + gap);
                     float y = r * (cell + gap);
                     drawCell(canvas, x, y, cell, focus, habit, isToday, d);
 
@@ -627,7 +643,6 @@ public class MinimalDreamService extends DreamService {
             triHabit.lineTo(x, y + size);
             triHabit.close();
 
-            // Upper-left: Focus
             if (focusLevel >= 4) {
                 canvas.drawPath(triFocus, inkFill);
             } else if (focusLevel > 0) {
@@ -642,7 +657,6 @@ public class MinimalDreamService extends DreamService {
                 canvas.restore();
             }
 
-            // Lower-right: Habit
             if (habitStage >= 2) {
                 canvas.drawPath(triHabit, inkFill);
             } else if (habitStage == 1) {
@@ -655,7 +669,6 @@ public class MinimalDreamService extends DreamService {
                 canvas.restore();
             }
 
-            // Cell border
             Paint bp = isToday ? borderToday : borderNormal;
             float inset = bp.getStrokeWidth() / 2f;
             canvas.drawRect(x + inset, y + inset, x + size - inset, y + size - inset, bp);
