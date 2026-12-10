@@ -40,6 +40,8 @@
             </intent-filter>
         </activity>
         <activity android:exported="true" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.NewsActivity" android:theme="@style/Theme.FoldDesktop"/>
+        <activity android:exported="true" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.ScheduleActivity" android:theme="@style/Theme.FoldDesktop"/>
+        <activity android:exported="false" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.QuickLauncherActivity" android:theme="@style/Theme.FoldDesktop" android:windowSoftInputMode="stateVisible|adjustResize"/>
         <activity android:exported="true" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.MinimalOptionsActivity" android:theme="@style/Theme.FoldDesktop"/>
         <service android:exported="false" android:name="com.qnaiv.folddesktop.OverlayDockService"/>
         <service android:exported="false" android:foregroundServiceType="specialUse" android:name="com.qnaiv.folddesktop.FocusGuardService">

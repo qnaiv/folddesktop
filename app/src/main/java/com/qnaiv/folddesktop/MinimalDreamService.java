@@ -55,6 +55,8 @@ public class MinimalDreamService extends DreamService {
     private TextView weatherMainView;
     private TextView weatherSubView;
     private TextView sunTimesView;
+    private LinearLayout stickyMemoBox;
+    private TextView stickyMemoTextView;
     private LinearLayout newsContainer;
     private GrassGraphView grassGraphView;
     private TextView pomoScoreView;
@@ -144,6 +146,42 @@ public class MinimalDreamService extends DreamService {
         header.addView(weatherCol);
         root.addView(header);
         root.addView(makeRule(dp(1) + 1, Color.BLACK, dp(10)));
+
+        // Optional Pinned Sticky Note Banner (Obsidian / Quick Launcher "!memo")
+        stickyMemoBox = new LinearLayout(this);
+        stickyMemoBox.setOrientation(LinearLayout.HORIZONTAL);
+        stickyMemoBox.setGravity(Gravity.CENTER_VERTICAL);
+        stickyMemoBox.setPadding(dp(10), dp(7), dp(10), dp(7));
+        android.graphics.drawable.GradientDrawable memoBg = new android.graphics.drawable.GradientDrawable();
+        memoBg.setColor(Color.WHITE);
+        memoBg.setStroke(dp(1) + 1, Color.BLACK);
+        stickyMemoBox.setBackground(memoBg);
+
+        TextView noteBadge = new TextView(this);
+        noteBadge.setText("NOTE");
+        noteBadge.setTextColor(Color.WHITE);
+        noteBadge.setBackgroundColor(Color.BLACK);
+        noteBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        noteBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        noteBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        badgeLp.rightMargin = dp(8);
+        stickyMemoBox.addView(noteBadge, badgeLp);
+
+        stickyMemoTextView = new TextView(this);
+        stickyMemoTextView.setTextColor(Color.BLACK);
+        stickyMemoTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        stickyMemoTextView.setTypeface(Typeface.DEFAULT_BOLD);
+        stickyMemoTextView.setMaxLines(2);
+        stickyMemoTextView.setEllipsize(TextUtils.TruncateAt.END);
+        stickyMemoBox.addView(stickyMemoTextView, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams memoBoxLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        memoBoxLp.bottomMargin = dp(10);
+        root.addView(stickyMemoBox, memoBoxLp);
 
         // TOP NEWS section
         root.addView(makeSectionLabel("TOP NEWS"));
@@ -282,8 +320,20 @@ public class MinimalDreamService extends DreamService {
         dateView.setText(dateFormat.format(now));
         updateWeatherViews();
         sunTimesView.setText(computeSunTimesText());
+        updateStickyMemoView();
         updateNewsViews();
         updateBottomStats(now);
+    }
+
+    private void updateStickyMemoView() {
+        boolean show = MinimalOptionsActivity.isStickyMemoOnSleepEnabled(this);
+        String memo = show ? MinimalOptionsActivity.getPinnedMemo(this) : "";
+        if (memo == null || memo.trim().isEmpty()) {
+            stickyMemoBox.setVisibility(View.GONE);
+        } else {
+            stickyMemoTextView.setText(memo.trim());
+            stickyMemoBox.setVisibility(View.VISIBLE);
+        }
     }
 
     private void updateWeatherViews() {

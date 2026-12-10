@@ -1,6 +1,8 @@
 package com.qnaiv.folddesktop;
 
 import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -9,36 +11,70 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
- * Per-device settings for Minimal Phone / E-Ink features.
- * Defaults to ON only on Minimal Phone (Build.MODEL == "MP01") and OFF on other devices (e.g. razr fold).
- * Stored in "minimal_opts" SharedPreferences (not synced via GitHub sync.json).
+ * Per-device settings for Minimal Phone / E-Ink features + Obsidian Vault folder + JSON Backup/Restore.
+ * Defaults to ON only on Minimal Phone (Build.MODEL contains "MP01") and OFF on other devices (e.g. razr fold).
  */
 public class MinimalOptionsActivity extends Activity {
 
     private static final String PREFS = "minimal_opts";
     private static final String KEY_SLEEP_ENABLED = "sleep_enabled";
     private static final String KEY_NEWS_TAB_ENABLED = "news_tab_enabled";
+    private static final String KEY_QUICK_LAUNCHER_ENABLED = "quick_launcher_enabled";
+    private static final String KEY_STICKY_MEMO_ENABLED = "sticky_memo_enabled";
+    private static final String KEY_POWER_SAVE_ENABLED = "power_save_enabled";
+    private static final String KEY_PINNED_MEMO = "pinned_memo";
+    private static final String KEY_OBSIDIAN_TREE_URI = "obsidian_tree_uri";
+
+    private static final int REQ_PICK_OBSIDIAN_DIR = 9101;
+    private static final int REQ_EXPORT_BACKUP = 9102;
+    private static final int REQ_IMPORT_BACKUP = 9103;
+
+    private static final String[] BACKUP_PREF_FILES = new String[]{
+            "focus", "habit", "launcher", "minimal_opts"
+    };
 
     private TextView sleepStateView;
+    private TextView quickLauncherStateView;
+    private TextView stickyMemoStateView;
     private TextView newsTabStateView;
+    private TextView powerSaveStateView;
+    private TextView obsidianFolderBadge;
+    private TextView pinnedMemoSubView;
 
     public static boolean isMinimalPhoneDevice() {
         String model = Build.MODEL;
-        return model != null && model.toUpperCase().contains("MP01");
+        return model != null && model.toUpperCase(Locale.ROOT).contains("MP01");
     }
 
     private static Context currentAppContext() {
@@ -51,17 +87,20 @@ public class MinimalOptionsActivity extends Activity {
         }
     }
 
+    private static SharedPreferences prefs(Context ctx) {
+        if (ctx == null) ctx = currentAppContext();
+        return ctx != null ? ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE) : null;
+    }
+
     public static boolean isSleepEnabled(Context context) {
-        if (context == null) context = currentAppContext();
+        SharedPreferences sp = prefs(context);
         boolean def = isMinimalPhoneDevice();
-        if (context == null) return def;
-        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        return sp.getBoolean(KEY_SLEEP_ENABLED, def);
+        return sp != null ? sp.getBoolean(KEY_SLEEP_ENABLED, def) : def;
     }
 
     public static void setSleepEnabled(Context context, boolean enabled) {
-        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        sp.edit().putBoolean(KEY_SLEEP_ENABLED, enabled).apply();
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putBoolean(KEY_SLEEP_ENABLED, enabled).apply();
         applyDreamComponentState(context, enabled);
     }
 
@@ -77,17 +116,94 @@ public class MinimalOptionsActivity extends Activity {
         }
     }
 
-    public static boolean isNewsTabEnabled(Context context) {
-        if (context == null) context = currentAppContext();
+    public static boolean isQuickLauncherEnabled(Context context) {
+        SharedPreferences sp = prefs(context);
         boolean def = isMinimalPhoneDevice();
-        if (context == null) return def;
-        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        return sp.getBoolean(KEY_NEWS_TAB_ENABLED, def);
+        return sp != null ? sp.getBoolean(KEY_QUICK_LAUNCHER_ENABLED, def) : def;
+    }
+
+    public static void setQuickLauncherEnabled(Context context, boolean enabled) {
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putBoolean(KEY_QUICK_LAUNCHER_ENABLED, enabled).apply();
+    }
+
+    public static boolean isStickyMemoOnSleepEnabled(Context context) {
+        SharedPreferences sp = prefs(context);
+        boolean def = isMinimalPhoneDevice();
+        return sp != null ? sp.getBoolean(KEY_STICKY_MEMO_ENABLED, def) : def;
+    }
+
+    public static void setStickyMemoOnSleepEnabled(Context context, boolean enabled) {
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putBoolean(KEY_STICKY_MEMO_ENABLED, enabled).apply();
+    }
+
+    public static String getPinnedMemo(Context context) {
+        SharedPreferences sp = prefs(context);
+        return sp != null ? sp.getString(KEY_PINNED_MEMO, "") : "";
+    }
+
+    public static void setPinnedMemo(Context context, String memo) {
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putString(KEY_PINNED_MEMO, memo != null ? memo.trim() : "").apply();
+    }
+
+    public static String getObsidianTreeUri(Context context) {
+        SharedPreferences sp = prefs(context);
+        return sp != null ? sp.getString(KEY_OBSIDIAN_TREE_URI, "") : "";
+    }
+
+    public static void setObsidianTreeUri(Context context, String uri) {
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putString(KEY_OBSIDIAN_TREE_URI, uri != null ? uri : "").apply();
+    }
+
+    public static boolean isNewsTabEnabled(Context context) {
+        SharedPreferences sp = prefs(context);
+        boolean def = isMinimalPhoneDevice();
+        return sp != null ? sp.getBoolean(KEY_NEWS_TAB_ENABLED, def) : def;
     }
 
     public static void setNewsTabEnabled(Context context, boolean enabled) {
-        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        sp.edit().putBoolean(KEY_NEWS_TAB_ENABLED, enabled).apply();
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putBoolean(KEY_NEWS_TAB_ENABLED, enabled).apply();
+    }
+
+    public static boolean isPowerSaveEnabled(Context context) {
+        SharedPreferences sp = prefs(context);
+        boolean def = isMinimalPhoneDevice();
+        return sp != null ? sp.getBoolean(KEY_POWER_SAVE_ENABLED, def) : def;
+    }
+
+    public static void setPowerSaveEnabled(Context context, boolean enabled) {
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putBoolean(KEY_POWER_SAVE_ENABLED, enabled).apply();
+        if (enabled && context != null) {
+            applyPowerSaveStopBackground(context);
+        }
+    }
+
+    public static void applyPowerSaveStopBackground(Context context) {
+        try {
+            // Cancel 15-minute LocationLog background alarm (request code 7331)
+            AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                Class<?> rcvCls = Class.forName("com.qnaiv.folddesktop.LocAlarmReceiver");
+                Intent i = new Intent(context, rcvCls);
+                PendingIntent pi = PendingIntent.getBroadcast(
+                        context, 7331, i,
+                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+                if (pi != null) {
+                    am.cancel(pi);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> dockCls = Class.forName("com.qnaiv.folddesktop.OverlayDockService");
+            context.stopService(new Intent(context, dockCls));
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Called from Eink2Kt.E2MenuBar smali to build the menu tab list dynamically. */
@@ -121,25 +237,26 @@ public class MinimalOptionsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Sync OS component state on open
         applyDreamComponentState(this, isSleepEnabled(this));
+        if (isPowerSaveEnabled(this)) {
+            applyPowerSaveStopBackground(this);
+        }
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(Color.WHITE);
         int padH = dp(18);
-        root.setPadding(padH, dp(18), padH, dp(18));
 
         // Top bar
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(0, 0, 0, dp(12));
+        topBar.setPadding(padH, dp(16), padH, dp(12));
 
         TextView titleTv = new TextView(this);
-        titleTv.setText("Minimal / E-Ink 設定");
+        titleTv.setText("Minimal / E-Ink 設定・バックアップ");
         titleTv.setTextColor(Color.BLACK);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         topBar.addView(titleTv, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -148,70 +265,330 @@ public class MinimalOptionsActivity extends Activity {
         backBtn.setOnClickListener(v -> finish());
         topBar.addView(backBtn);
 
-        root.addView(topBar);
-        root.addView(makeRule(dp(1) + 1, Color.BLACK));
+        outer.addView(topBar);
+        outer.addView(makeRule(dp(1) + 1, Color.BLACK));
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(padH, dp(8), padH, dp(24));
+        scroll.addView(root);
+        outer.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView deviceNote = new TextView(this);
         String model = Build.MODEL != null ? Build.MODEL : "Unknown";
-        deviceNote.setText("この端末: " + model + (isMinimalPhoneDevice()
+        deviceNote.setText("端末: " + model + (isMinimalPhoneDevice()
                 ? "（Minimal Phone 判定：初期値 ON）"
                 : "（通常端末判定：初期値 OFF）")
-                + "\n※この設定は端末ごとに独立して保存され、GitHub同期では上書きされません。");
+                + "\n※ここのON/OFF設定は端末別に保存され、razr fold 等の他端末には同期されません。");
         deviceNote.setTextColor(0xFF444444);
-        deviceNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        deviceNote.setLineSpacing(dp(3), 1.05f);
-        deviceNote.setPadding(0, dp(12), 0, dp(14));
+        deviceNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        deviceNote.setLineSpacing(dp(2), 1.05f);
+        deviceNote.setPadding(0, dp(6), 0, dp(12));
         root.addView(deviceNote);
-
         root.addView(makeRule(1, 0xFFDDDDDD));
 
-        // Toggle 1: Sleep screen (DreamService)
+        // 1. Sleep Screen
         sleepStateView = new TextView(this);
-        View sleepRow = makeToggleRow(
+        root.addView(makeActionRow(
                 "E-Ink スリープ画面",
-                "スリープ時に朝刊ニュース・天気・28日草グラフを表示（OFF時はOSからも無効化）",
+                "スリープ時に朝刊ニュース・天気・28日草グラフ・付箋を表示（OFF時はOSからも無効化）",
                 sleepStateView,
+                null,
                 () -> {
-                    boolean next = !isSleepEnabled(this);
-                    setSleepEnabled(this, next);
+                    setSleepEnabled(this, !isSleepEnabled(this));
                     refreshStates();
-                });
-        root.addView(sleepRow);
+                }));
         root.addView(makeRule(1, 0xFFDDDDDD));
 
-        // Toggle 2: Eink2 News tab
+        // 2. Direct Keystroke Launcher
+        quickLauncherStateView = new TextView(this);
+        root.addView(makeActionRow(
+                "ダイレクト打鍵ランチャー（物理キー）",
+                "ホーム画面で文字キーを押すだけで即アプリ検索・Obsidianメモ・Web検索を起動",
+                quickLauncherStateView,
+                null,
+                () -> {
+                    setQuickLauncherEnabled(this, !isQuickLauncherEnabled(this));
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 3. Sleep Screen Sticky Memo
+        stickyMemoStateView = new TextView(this);
+        pinnedMemoSubView = new TextView(this);
+        root.addView(makeActionRow(
+                "スリープ画面に付箋メモを表示",
+                "",
+                stickyMemoStateView,
+                pinnedMemoSubView,
+                () -> {
+                    setStickyMemoOnSleepEnabled(this, !isStickyMemoOnSleepEnabled(this));
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 4. Obsidian Vault Folder Picker
+        obsidianFolderBadge = new TextView(this);
+        root.addView(makeActionRow(
+                "Obsidian メモ保存先フォルダ",
+                "選択すると「.メモ内容」で YYYY-MM-DD.md へバックグラウンド直接追記します",
+                obsidianFolderBadge,
+                null,
+                () -> {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                        startActivityForResult(i, REQ_PICK_OBSIDIAN_DIR);
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "フォルダ選択を開けませんでした", Toast.LENGTH_SHORT).show();
+                    }
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 5. Eink2 News Tab
         newsTabStateView = new TextView(this);
-        View newsRow = makeToggleRow(
+        root.addView(makeActionRow(
                 "Eink2「ニュース」タブ",
-                "Eink2テーマの上部メニューバーに「ニュース」タブを表示",
+                "Eink2テーマの上部メニューバーに「ニュース」タブを追加",
                 newsTabStateView,
+                null,
                 () -> {
-                    boolean next = !isNewsTabEnabled(this);
-                    setNewsTabEnabled(this, next);
+                    setNewsTabEnabled(this, !isNewsTabEnabled(this));
                     refreshStates();
-                });
-        root.addView(newsRow);
+                }));
         root.addView(makeRule(1, 0xFFDDDDDD));
 
-        // Shortcut to Android system Dream / Screensaver settings
+        // 6. Background Power Saver
+        powerSaveStateView = new TextView(this);
+        root.addView(makeActionRow(
+                "バックグラウンド省電力モード",
+                "定期的な位置情報ログ（GPS/通信）と最前面ドック常駐を休止し、待機電力とメモリを節約",
+                powerSaveStateView,
+                null,
+                () -> {
+                    setPowerSaveEnabled(this, !isPowerSaveEnabled(this));
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 7. JSON Backup Export
+        TextView exportBadge = new TextView(this);
+        exportBadge.setText("書き出し →");
+        styleBadge(exportBadge, false);
+        root.addView(makeActionRow(
+                "設定・草グラフを JSON バックアップ",
+                "集中履歴（草グラフ）・習慣・ホーム配置を1つのJSONファイルに保存",
+                exportBadge,
+                null,
+                this::startExportBackup));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 8. JSON Backup Import
+        TextView importBadge = new TextView(this);
+        importBadge.setText("読み込み →");
+        styleBadge(importBadge, false);
+        root.addView(makeActionRow(
+                "JSON バックアップから復元",
+                "保存したJSONファイルから集中・習慣・ホーム設定を復元",
+                importBadge,
+                null,
+                this::startImportBackup));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 9. System Screensaver Settings shortcut
         TextView sysDreamState = new TextView(this);
         sysDreamState.setText("開く →");
         styleBadge(sysDreamState, false);
-        View sysDreamRow = makeActionRow(
+        root.addView(makeActionRow(
                 "OSのスクリーンセーバー設定",
-                "Android標準のスクリーンセーバー選択画面を開きます",
+                "Android標準のスクリーンセーバー選択画面を開く",
                 sysDreamState,
+                null,
                 () -> {
                     try {
                         startActivity(new Intent(Settings.ACTION_DREAM_SETTINGS));
                     } catch (Throwable ignored) {
                     }
-                });
-        root.addView(sysDreamRow);
+                }));
         root.addView(makeRule(1, 0xFFDDDDDD));
 
-        setContentView(root);
+        setContentView(outer);
         refreshStates();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshStates();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+
+        if (requestCode == REQ_PICK_OBSIDIAN_DIR) {
+            try {
+                int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                if (flags == 0) {
+                    flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                }
+                getContentResolver().takePersistableUriPermission(uri, flags);
+                setObsidianTreeUri(this, uri.toString());
+                Toast.makeText(this, "Obsidian保存先フォルダを設定しました", Toast.LENGTH_SHORT).show();
+                refreshStates();
+            } catch (Throwable t) {
+                Toast.makeText(this, "フォルダ権限の取得に失敗しました", Toast.LENGTH_SHORT).show();
+            }
+        } else if (requestCode == REQ_EXPORT_BACKUP) {
+            exportBackupToUri(uri);
+        } else if (requestCode == REQ_IMPORT_BACKUP) {
+            importBackupFromUri(uri);
+        }
+    }
+
+    private void startExportBackup() {
+        try {
+            String date = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            i.putExtra(Intent.EXTRA_TITLE, "folddesktop_backup_" + date + ".json");
+            startActivityForResult(i, REQ_EXPORT_BACKUP);
+        } catch (Throwable t) {
+            Toast.makeText(this, "ファイル保存画面を開けませんでした", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void startImportBackup() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_IMPORT_BACKUP);
+        } catch (Throwable t) {
+            Toast.makeText(this, "ファイル選択画面を開けませんでした", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void exportBackupToUri(Uri uri) {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("version", 1);
+            root.put("exportedAt", System.currentTimeMillis());
+
+            JSONObject prefsRoot = new JSONObject();
+            for (String name : BACKUP_PREF_FILES) {
+                SharedPreferences sp = getSharedPreferences(name, Context.MODE_PRIVATE);
+                JSONObject fileObj = new JSONObject();
+                for (Map.Entry<String, ?> entry : sp.getAll().entrySet()) {
+                    String k = entry.getKey();
+                    Object v = entry.getValue();
+                    if (v == null) continue;
+                    JSONObject item = new JSONObject();
+                    if (v instanceof Boolean) {
+                        item.put("t", "bool");
+                        item.put("v", v);
+                    } else if (v instanceof Integer) {
+                        item.put("t", "int");
+                        item.put("v", v);
+                    } else if (v instanceof Long) {
+                        item.put("t", "long");
+                        item.put("v", v);
+                    } else if (v instanceof Float) {
+                        item.put("t", "float");
+                        item.put("v", ((Float) v).doubleValue());
+                    } else if (v instanceof String) {
+                        item.put("t", "string");
+                        item.put("v", v);
+                    } else if (v instanceof Set) {
+                        item.put("t", "set");
+                        JSONArray arr = new JSONArray();
+                        for (Object s : (Set<?>) v) arr.put(String.valueOf(s));
+                        item.put("v", arr);
+                    }
+                    fileObj.put(k, item);
+                }
+                prefsRoot.put(name, fileObj);
+            }
+            root.put("prefs", prefsRoot);
+
+            try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                if (os == null) throw new IllegalStateException("No stream");
+                os.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
+                os.flush();
+            }
+            Toast.makeText(this, "バックアップを書き出しました", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "書き出しエラー: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void importBackupFromUri(Uri uri) {
+        try {
+            String raw;
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) throw new IllegalStateException("No stream");
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+                raw = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            }
+
+            JSONObject root = new JSONObject(raw);
+            JSONObject prefsRoot = root.getJSONObject("prefs");
+            Iterator<String> fileNames = prefsRoot.keys();
+            while (fileNames.hasNext()) {
+                String fileName = fileNames.next();
+                JSONObject fileObj = prefsRoot.optJSONObject(fileName);
+                if (fileObj == null) continue;
+                SharedPreferences.Editor ed = getSharedPreferences(fileName, Context.MODE_PRIVATE).edit();
+                Iterator<String> keys = fileObj.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    JSONObject item = fileObj.optJSONObject(k);
+                    if (item == null) continue;
+                    String type = item.optString("t", "");
+                    switch (type) {
+                        case "bool":
+                            ed.putBoolean(k, item.getBoolean("v"));
+                            break;
+                        case "int":
+                            ed.putInt(k, item.getInt("v"));
+                            break;
+                        case "long":
+                            ed.putLong(k, item.getLong("v"));
+                            break;
+                        case "float":
+                            ed.putFloat(k, (float) item.getDouble("v"));
+                            break;
+                        case "string":
+                            ed.putString(k, item.getString("v"));
+                            break;
+                        case "set":
+                            JSONArray arr = item.optJSONArray("v");
+                            Set<String> set = new HashSet<>();
+                            if (arr != null) {
+                                for (int i = 0; i < arr.length(); i++) set.add(arr.getString(i));
+                            }
+                            ed.putStringSet(k, set);
+                            break;
+                    }
+                }
+                ed.apply();
+            }
+            applyDreamComponentState(this, isSleepEnabled(this));
+            refreshStates();
+            Toast.makeText(this, "バックアップから復元しました", Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "復元エラー: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void refreshStates() {
@@ -219,20 +596,38 @@ public class MinimalOptionsActivity extends Activity {
         sleepStateView.setText(sleepOn ? "入 (ON)" : "切 (OFF)");
         styleBadge(sleepStateView, sleepOn);
 
+        boolean qlOn = isQuickLauncherEnabled(this);
+        quickLauncherStateView.setText(qlOn ? "入 (ON)" : "切 (OFF)");
+        styleBadge(quickLauncherStateView, qlOn);
+
+        boolean stickyOn = isStickyMemoOnSleepEnabled(this);
+        stickyMemoStateView.setText(stickyOn ? "入 (ON)" : "切 (OFF)");
+        styleBadge(stickyMemoStateView, stickyOn);
+        String pinned = getPinnedMemo(this);
+        pinnedMemoSubView.setText(TextUtils.isEmpty(pinned)
+                ? "ランチャーで「!メモ」と打つとスリープ画面に1行ピン留め表示（現在：なし）"
+                : "現在の付箋: 「" + pinned + "」（ランチャーで ! のみ入力で消去）");
+
+        String tree = getObsidianTreeUri(this);
+        boolean hasVault = !TextUtils.isEmpty(tree);
+        obsidianFolderBadge.setText(hasVault ? "設定済み" : "選択 →");
+        styleBadge(obsidianFolderBadge, hasVault);
+
         boolean newsOn = isNewsTabEnabled(this);
         newsTabStateView.setText(newsOn ? "入 (ON)" : "切 (OFF)");
         styleBadge(newsTabStateView, newsOn);
+
+        boolean psOn = isPowerSaveEnabled(this);
+        powerSaveStateView.setText(psOn ? "入 (ON)" : "切 (OFF)");
+        styleBadge(powerSaveStateView, psOn);
     }
 
-    private View makeToggleRow(String title, String subtitle, TextView stateBadge, Runnable onTap) {
-        return makeActionRow(title, subtitle, stateBadge, onTap);
-    }
-
-    private View makeActionRow(String title, String subtitle, TextView rightBadge, Runnable onTap) {
+    private View makeActionRow(String title, String subtitle, TextView rightBadge,
+                               TextView dynamicSubView, Runnable onTap) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(14), 0, dp(14));
+        row.setPadding(0, dp(13), 0, dp(13));
         row.setOnClickListener(v -> onTap.run());
 
         LinearLayout textCol = new LinearLayout(this);
@@ -242,14 +637,16 @@ public class MinimalOptionsActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextColor(Color.BLACK);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(t);
 
-        TextView sub = new TextView(this);
-        sub.setText(subtitle);
+        TextView sub = dynamicSubView != null ? dynamicSubView : new TextView(this);
+        if (dynamicSubView == null) {
+            sub.setText(subtitle);
+        }
         sub.setTextColor(0xFF555555);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         sub.setPadding(0, dp(3), 0, 0);
         textCol.addView(sub);
 
@@ -261,9 +658,9 @@ public class MinimalOptionsActivity extends Activity {
     }
 
     private void styleBadge(TextView tv, boolean active) {
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(dp(12), dp(6), dp(12), dp(6));
+        tv.setPadding(dp(11), dp(6), dp(11), dp(6));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(6));
         if (active) {

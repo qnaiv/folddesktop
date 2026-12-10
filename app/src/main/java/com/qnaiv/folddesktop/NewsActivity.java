@@ -87,56 +87,33 @@ public class NewsActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
+
+        // Unified E2MenuBar at the top
+        root.addView(Eink2NavHelper.buildMenuBar(this, "ニュース"));
+
         int padH = dp(16);
-        root.setPadding(padH, dp(16), padH, dp(12));
+        LinearLayout subBar = new LinearLayout(this);
+        subBar.setOrientation(LinearLayout.HORIZONTAL);
+        subBar.setGravity(Gravity.CENTER_VERTICAL);
+        subBar.setPadding(padH, dp(8), padH, dp(6));
 
-        // Top bar matching E2MenuBar style
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(0, 0, 0, dp(10));
-
-        TextView fdBadge = new TextView(this);
-        fdBadge.setText("FD");
-        fdBadge.setTextColor(Color.WHITE);
-        fdBadge.setBackgroundColor(Color.BLACK);
-        fdBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        fdBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        fdBadge.setPadding(dp(6), dp(3), dp(6), dp(3));
-        topBar.addView(fdBadge);
-
-        TextView titleTv = new TextView(this);
-        titleTv.setText("ニュース");
-        titleTv.setTextColor(Color.BLACK);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
-        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
-        titleTv.setPadding(dp(12), 0, 0, 0);
-        topBar.addView(titleTv, new LinearLayout.LayoutParams(
+        statusView = new TextView(this);
+        statusView.setTextColor(0xFF555555);
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        subBar.addView(statusView, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView refreshBtn = makeTopButton("更新");
         refreshBtn.setOnClickListener(v -> loadNews());
-        LinearLayout.LayoutParams refLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        refLp.rightMargin = dp(8);
-        topBar.addView(refreshBtn, refLp);
+        subBar.addView(refreshBtn);
 
-        TextView backBtn = makeTopButton("戻る");
-        backBtn.setOnClickListener(v -> finish());
-        topBar.addView(backBtn);
-
-        root.addView(topBar);
-        root.addView(makeRule(dp(1) + 1, Color.BLACK));
-
-        statusView = new TextView(this);
-        statusView.setTextColor(0xFF555555);
-        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        statusView.setPadding(0, dp(8), 0, dp(6));
-        root.addView(statusView);
+        root.addView(subBar);
+        root.addView(makeRule(1, 0xFFCCCCCC));
 
         ScrollView scroll = new ScrollView(this);
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
+        listContainer.setPadding(padH, 0, padH, dp(12));
         scroll.addView(listContainer);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
