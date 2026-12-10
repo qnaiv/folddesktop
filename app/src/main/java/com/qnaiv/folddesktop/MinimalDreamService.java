@@ -386,7 +386,7 @@ public class MinimalDreamService extends DreamService {
             newsContainer.addView(empty);
             return;
         }
-        int count = Math.min(items.size(), 5);
+        int count = Math.min(items.size(), 8);
         Typeface mediumTf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         for (int i = 0; i < count; i++) {
             LinearLayout row = new LinearLayout(this);
@@ -397,7 +397,7 @@ public class MinimalDreamService extends DreamService {
             TextView numView = new TextView(this);
             numView.setText(String.format(Locale.US, "%02d", i + 1));
             numView.setTextColor(0xFF555555);
-            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             numView.setTypeface(Typeface.DEFAULT_BOLD);
             numView.setFontFeatureSettings("tnum");
             row.addView(numView, new LinearLayout.LayoutParams(
@@ -406,18 +406,18 @@ public class MinimalDreamService extends DreamService {
             TextView titleView = new TextView(this);
             titleView.setText(items.get(i));
             titleView.setTextColor(Color.BLACK);
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
             titleView.setTypeface(mediumTf);
-            titleView.setLineSpacing(dp(2), 1.0f);
-            titleView.setMaxLines(2);
+            titleView.setSingleLine(true);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(titleView, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             newsContainer.addView(row, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
             if (i < count - 1) {
-                newsContainer.addView(makeRule(1, 0xFFDCDCDC, 0));
+                newsContainer.addView(makeRule(1, 0xFFE2E2E2, 0));
             }
         }
     }
@@ -544,7 +544,7 @@ public class MinimalDreamService extends DreamService {
         SharedPreferences sp = getSharedPreferences(DREAM_PREFS, Context.MODE_PRIVATE);
         long lastAt = sp.getLong(KEY_NEWS_AT, 0L);
         String cached = sp.getString(KEY_NEWS_JSON, "");
-        if (System.currentTimeMillis() - lastAt < NEWS_CACHE_MS && cached != null && !cached.isEmpty()) {
+        if (System.currentTimeMillis() - lastAt < NEWS_CACHE_MS && readCachedNewsList().size() >= 8) {
             return;
         }
         fetchingNews = true;
@@ -584,7 +584,7 @@ public class MinimalDreamService extends DreamService {
                 xpp.setInput(reader);
                 int eventType = xpp.getEventType();
                 boolean inItem = false;
-                while (eventType != XmlPullParser.END_DOCUMENT && titles.size() < 5) {
+                while (eventType != XmlPullParser.END_DOCUMENT && titles.size() < 12) {
                     if (eventType == XmlPullParser.START_TAG) {
                         String tag = xpp.getName();
                         if ("item".equalsIgnoreCase(tag)) {
