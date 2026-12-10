@@ -7,8 +7,12 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -37,9 +41,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Light-theme E-Ink DreamService for Minimal Phone.
- * Shows time, date, battery, weather/temperature, Yahoo News topics (cached 60m),
- * and recent notifications. Calendar events are intentionally omitted for privacy.
+ * Swiss Industrial Light-Theme E-Ink DreamService for Minimal Phone.
+ * Shows date, battery gauge, light-weight tabular clock, weather/temp,
+ * numbered Yahoo News headlines (60m cache), and pill-badged notifications.
  */
 public class MinimalDreamService extends DreamService {
 
@@ -50,15 +54,16 @@ public class MinimalDreamService extends DreamService {
     private static final long NEWS_CACHE_MS = 60L * 60L * 1000L;
 
     private TextView topDateView;
-    private TextView topBatteryView;
-    private TextView timeView;
+    private BatteryGaugeView batteryGaugeView;
+    private TextView topBatteryText;
+    private TextView clockView;
     private TextView weatherMainView;
     private TextView weatherSubView;
-    private TextView newsView;
-    private TextView notifView;
+    private LinearLayout newsContainer;
+    private LinearLayout inboxContainer;
 
-    private final SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm", Locale.getDefault());
-    private final SimpleDateFormat dateFormat = new SimpleDateFormat("M/d (E)", Locale.JAPANESE);
+    private final SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm", Locale.US);
+    private final SimpleDateFormat dateFormat = new SimpleDateFormat("EEE MM.dd", Locale.US);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
@@ -83,45 +88,58 @@ public class MinimalDreamService extends DreamService {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
-        root.setPadding(padH, dp(22), padH, dp(18));
+        root.setPadding(padH, dp(22), padH, dp(20));
 
-        // Top status bar: Date | Battery
+        // Top bar: FRI 12.11 | [===] 78%
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setPadding(0, 0, 0, dp(8));
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(0, 0, 0, dp(10));
 
         topDateView = new TextView(this);
         topDateView.setTextColor(Color.BLACK);
-        topDateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        topDateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         topDateView.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams dateLp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        topBar.addView(topDateView, dateLp);
+        topDateView.setLetterSpacing(0.10f);
+        topBar.addView(topDateView, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        topBatteryView = new TextView(this);
-        topBatteryView.setTextColor(Color.BLACK);
-        topBatteryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        topBatteryView.setTypeface(Typeface.DEFAULT_BOLD);
-        topBatteryView.setGravity(Gravity.END);
-        topBar.addView(topBatteryView);
+        LinearLayout batGroup = new LinearLayout(this);
+        batGroup.setOrientation(LinearLayout.HORIZONTAL);
+        batGroup.setGravity(Gravity.CENTER_VERTICAL);
+
+        batteryGaugeView = new BatteryGaugeView(this);
+        LinearLayout.LayoutParams gaugeLp = new LinearLayout.LayoutParams(dp(20), dp(10));
+        gaugeLp.rightMargin = dp(6);
+        batGroup.addView(batteryGaugeView, gaugeLp);
+
+        topBatteryText = new TextView(this);
+        topBatteryText.setTextColor(Color.BLACK);
+        topBatteryText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        topBatteryText.setTypeface(Typeface.DEFAULT_BOLD);
+        topBatteryText.setLetterSpacing(0.08f);
+        topBatteryText.setFontFeatureSettings("tnum");
+        batGroup.addView(topBatteryText);
+
+        topBar.addView(batGroup);
         root.addView(topBar);
+        root.addView(makeRule(dp(1), Color.BLACK, 0));
 
-        root.addView(makeDivider(dp(2), Color.BLACK, dp(10)));
-
-        // Hero row: Large Clock (left) + Weather (right)
+        // Hero row: Light-weight Clock (left) + Weather (right)
         LinearLayout heroRow = new LinearLayout(this);
         heroRow.setOrientation(LinearLayout.HORIZONTAL);
         heroRow.setGravity(Gravity.BOTTOM);
-        heroRow.setPadding(0, dp(2), 0, dp(14));
+        heroRow.setPadding(0, dp(16), 0, dp(14));
 
-        timeView = new TextView(this);
-        timeView.setTextColor(Color.BLACK);
-        timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 56f);
-        timeView.setTypeface(Typeface.DEFAULT_BOLD);
-        timeView.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams clockLp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        heroRow.addView(timeView, clockLp);
+        clockView = new TextView(this);
+        clockView.setTextColor(Color.BLACK);
+        clockView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 58f);
+        clockView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        clockView.setLetterSpacing(-0.04f);
+        clockView.setFontFeatureSettings("tnum");
+        clockView.setIncludeFontPadding(false);
+        heroRow.addView(clockView, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         LinearLayout weatherCol = new LinearLayout(this);
         weatherCol.setOrientation(LinearLayout.VERTICAL);
@@ -129,41 +147,39 @@ public class MinimalDreamService extends DreamService {
 
         weatherMainView = new TextView(this);
         weatherMainView.setTextColor(Color.BLACK);
-        weatherMainView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        weatherMainView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
         weatherMainView.setTypeface(Typeface.DEFAULT_BOLD);
+        weatherMainView.setLetterSpacing(-0.02f);
         weatherMainView.setGravity(Gravity.END);
         weatherCol.addView(weatherMainView);
 
         weatherSubView = new TextView(this);
         weatherSubView.setTextColor(0xFF444444);
-        weatherSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        weatherSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         weatherSubView.setGravity(Gravity.END);
+        weatherSubView.setPadding(0, dp(2), 0, 0);
         weatherCol.addView(weatherSubView);
 
         heroRow.addView(weatherCol);
         root.addView(heroRow);
+        root.addView(makeRule(dp(1), Color.BLACK, dp(10)));
 
-        root.addView(makeDivider(dp(1), Color.BLACK, dp(10)));
+        // NEWS section
+        root.addView(makeSectionLabel("NEWS"));
+        newsContainer = new LinearLayout(this);
+        newsContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(newsContainer);
 
-        // News section
-        root.addView(makeSectionHeader("ニュース"));
-        newsView = new TextView(this);
-        newsView.setTextColor(Color.BLACK);
-        newsView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        newsView.setLineSpacing(dp(4), 1.05f);
-        newsView.setPadding(0, dp(4), 0, dp(12));
-        root.addView(newsView);
+        // Flexible spacer pushes INBOX cleanly to the bottom
+        View spacer = new View(this);
+        root.addView(spacer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        root.addView(makeDivider(dp(1), Color.BLACK, dp(10)));
-
-        // Notifications section
-        root.addView(makeSectionHeader("通知"));
-        notifView = new TextView(this);
-        notifView.setTextColor(Color.BLACK);
-        notifView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        notifView.setLineSpacing(dp(4), 1.05f);
-        notifView.setPadding(0, dp(4), 0, 0);
-        root.addView(notifView);
+        // INBOX section
+        root.addView(makeSectionLabel("INBOX"));
+        inboxContainer = new LinearLayout(this);
+        inboxContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(inboxContainer);
 
         setContentView(root);
         updateDisplay();
@@ -199,7 +215,7 @@ public class MinimalDreamService extends DreamService {
         super.onDestroy();
     }
 
-    private View makeDivider(int heightPx, int color, int bottomMarginPx) {
+    private View makeRule(int heightPx, int color, int bottomMarginPx) {
         View v = new View(this);
         v.setBackgroundColor(color);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -209,12 +225,14 @@ public class MinimalDreamService extends DreamService {
         return v;
     }
 
-    private TextView makeSectionHeader(String title) {
+    private TextView makeSectionLabel(String title) {
         TextView tv = new TextView(this);
         tv.setText(title);
-        tv.setTextColor(0xFF444444);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tv.setTextColor(0xFF555555);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setLetterSpacing(0.14f);
+        tv.setPadding(0, 0, 0, dp(6));
         return tv;
     }
 
@@ -224,25 +242,28 @@ public class MinimalDreamService extends DreamService {
 
     private void updateDisplay() {
         Date now = new Date();
-        topDateView.setText(dateFormat.format(now));
-        topBatteryView.setText(readBatteryText());
-        timeView.setText(timeFormat.format(now));
+        topDateView.setText(dateFormat.format(now).toUpperCase(Locale.US));
+        updateBatteryViews();
+        clockView.setText(timeFormat.format(now));
         updateWeatherViews();
-        newsView.setText(readCachedNewsText());
-        notifView.setText(readRecentNotifications());
+        updateNewsViews();
+        updateInboxViews();
     }
 
-    private String readBatteryText() {
+    private void updateBatteryViews() {
         try {
             BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
             if (bm != null) {
-                int level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                int level = Math.max(0, Math.min(100,
+                        bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)));
                 boolean charging = bm.isCharging();
-                return (charging ? "充電中 " : "電池 ") + level + "%";
+                batteryGaugeView.setLevel(level);
+                topBatteryText.setText((charging ? "CHG " : "") + level + "%");
+                return;
             }
         } catch (Throwable ignored) {
         }
-        return "";
+        topBatteryText.setText("--%");
     }
 
     private void updateWeatherViews() {
@@ -250,18 +271,18 @@ public class MinimalDreamService extends DreamService {
             SharedPreferences sp = getSharedPreferences("launcher", Context.MODE_PRIVATE);
             String raw = sp.getString("weather_json", null);
             if (raw == null || raw.isEmpty()) {
-                weatherMainView.setText("--°C");
-                weatherSubView.setText("天気未取得");
+                weatherMainView.setText("--°");
+                weatherSubView.setText("NO DATA");
                 return;
             }
             JSONObject o = new JSONObject(raw);
             double cur = o.optDouble("cur", Double.NaN);
             String label = o.optString("label", "");
             if (!Double.isNaN(cur)) {
-                String temp = String.format(Locale.US, "%.0f°C", cur);
+                String temp = String.format(Locale.US, "%.0f°", cur);
                 weatherMainView.setText(label.isEmpty() ? temp : (temp + " " + label));
             } else {
-                weatherMainView.setText(label.isEmpty() ? "--°C" : label);
+                weatherMainView.setText(label.isEmpty() ? "--°" : label);
             }
 
             JSONArray days = o.optJSONArray("days");
@@ -275,8 +296,8 @@ public class MinimalDreamService extends DreamService {
                     sb.append(String.format(Locale.US, "↑%.0f° ↓%.0f°", max, min));
                 }
                 if (pop >= 0) {
-                    if (sb.length() > 0) sb.append("  ");
-                    sb.append("降水").append(pop).append("%");
+                    if (sb.length() > 0) sb.append(" · ");
+                    sb.append(pop).append("%");
                 }
                 weatherSubView.setText(sb.toString());
                 weatherSubView.setVisibility(sb.length() > 0 ? View.VISIBLE : View.GONE);
@@ -284,35 +305,151 @@ public class MinimalDreamService extends DreamService {
                 weatherSubView.setVisibility(View.GONE);
             }
         } catch (Throwable ignored) {
-            weatherMainView.setText("--°C");
+            weatherMainView.setText("--°");
             weatherSubView.setVisibility(View.GONE);
         }
     }
 
-    private String readCachedNewsText() {
+    private void updateNewsViews() {
+        newsContainer.removeAllViews();
+        List<String> items = readCachedNewsList();
+        if (items.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("ニュースを読み込み中…");
+            empty.setTextColor(0xFF555555);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            newsContainer.addView(empty);
+            return;
+        }
+        int count = Math.min(items.size(), 3);
+        for (int i = 0; i < count; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.TOP);
+            row.setPadding(0, dp(6), 0, dp(6));
+
+            TextView numView = new TextView(this);
+            numView.setText(String.format(Locale.US, "%02d", i + 1));
+            numView.setTextColor(0xFF666666);
+            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            numView.setTypeface(Typeface.DEFAULT_BOLD);
+            numView.setFontFeatureSettings("tnum");
+            numView.setPadding(0, dp(2), 0, 0);
+            row.addView(numView, new LinearLayout.LayoutParams(
+                    dp(24), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            TextView titleView = new TextView(this);
+            titleView.setText(items.get(i));
+            titleView.setTextColor(Color.BLACK);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            titleView.setLineSpacing(dp(2), 1.0f);
+            titleView.setMaxLines(2);
+            titleView.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(titleView, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            newsContainer.addView(row);
+            if (i < count - 1) {
+                newsContainer.addView(makeRule(1, 0xFFE0E0E0, 0));
+            }
+        }
+    }
+
+    private void updateInboxViews() {
+        inboxContainer.removeAllViews();
         try {
-            SharedPreferences sp = getSharedPreferences(DREAM_PREFS, Context.MODE_PRIVATE);
-            String raw = sp.getString(KEY_NEWS_JSON, "");
+            SharedPreferences sp = getSharedPreferences("notiflog", Context.MODE_PRIVATE);
+            String raw = sp.getString("items", "");
             if (raw == null || raw.isEmpty()) {
-                return "ニュースを読み込み中…";
+                addEmptyInbox();
+                return;
             }
             JSONArray arr = new JSONArray(raw);
             if (arr.length() == 0) {
-                return "ニュースなし";
+                addEmptyInbox();
+                return;
             }
-            List<String> lines = new ArrayList<>();
-            for (int i = 0; i < arr.length() && lines.size() < 4; i++) {
-                String t = arr.optString(i, "").trim();
-                if (t.isEmpty()) continue;
-                if (t.length() > 34) {
-                    t = t.substring(0, 34) + "…";
+            PackageManager pm = getPackageManager();
+            int added = 0;
+            for (int i = arr.length() - 1; i >= 0 && added < 3; i--) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String pkg = o.optString("p", "");
+                String title = o.optString("h", "");
+                String text = o.optString("x", "");
+                String appName = resolveAppName(pm, pkg).toUpperCase(Locale.US);
+                String body = !title.isEmpty() ? title : text;
+                if (!title.isEmpty() && !text.isEmpty() && !text.equals(title)) {
+                    body = title + ": " + text;
                 }
-                lines.add("• " + t);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(3), 0, dp(3));
+
+                TextView pill = new TextView(this);
+                pill.setText(appName);
+                pill.setTextColor(Color.WHITE);
+                pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+                pill.setTypeface(Typeface.DEFAULT_BOLD);
+                pill.setLetterSpacing(0.04f);
+                pill.setSingleLine(true);
+                pill.setPadding(dp(7), dp(2), dp(7), dp(2));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.BLACK);
+                bg.setCornerRadius(dp(99));
+                pill.setBackground(bg);
+
+                LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+                pillLp.rightMargin = dp(8);
+                row.addView(pill, pillLp);
+
+                TextView msg = new TextView(this);
+                msg.setText(body);
+                msg.setTextColor(Color.BLACK);
+                msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                msg.setSingleLine(true);
+                msg.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(msg, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                inboxContainer.addView(row);
+                added++;
             }
-            return lines.isEmpty() ? "ニュースなし" : TextUtils.join("\n", lines);
+            if (added == 0) {
+                addEmptyInbox();
+            }
         } catch (Throwable t) {
-            return "ニュースを取得できません";
+            addEmptyInbox();
         }
+    }
+
+    private void addEmptyInbox() {
+        TextView empty = new TextView(this);
+        empty.setText("NO NEW NOTIFICATIONS");
+        empty.setTextColor(0xFF666666);
+        empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        empty.setLetterSpacing(0.06f);
+        inboxContainer.addView(empty);
+    }
+
+    private List<String> readCachedNewsList() {
+        List<String> out = new ArrayList<>();
+        try {
+            SharedPreferences sp = getSharedPreferences(DREAM_PREFS, Context.MODE_PRIVATE);
+            String raw = sp.getString(KEY_NEWS_JSON, "");
+            if (raw == null || raw.isEmpty()) return out;
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                String t = arr.optString(i, "").trim();
+                if (!t.isEmpty()) out.add(t);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private void refreshNewsIfNeeded() {
@@ -386,55 +523,63 @@ public class MinimalDreamService extends DreamService {
         return titles;
     }
 
-    private String readRecentNotifications() {
-        try {
-            SharedPreferences sp = getSharedPreferences("notiflog", Context.MODE_PRIVATE);
-            String raw = sp.getString("items", "");
-            if (raw == null || raw.isEmpty()) {
-                return "新しい通知なし";
-            }
-            JSONArray arr = new JSONArray(raw);
-            if (arr.length() == 0) {
-                return "新しい通知なし";
-            }
-            PackageManager pm = getPackageManager();
-            List<String> lines = new ArrayList<>();
-            for (int i = arr.length() - 1; i >= 0 && lines.size() < 3; i--) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                String pkg = o.optString("p", "");
-                String title = o.optString("h", "");
-                String text = o.optString("x", "");
-                String appName = resolveAppName(pm, pkg);
-                String body = !title.isEmpty() ? title : text;
-                if (!title.isEmpty() && !text.isEmpty() && !text.equals(title)) {
-                    body = title + ": " + text;
-                }
-                if (body.length() > 32) {
-                    body = body.substring(0, 32) + "…";
-                }
-                lines.add("[" + appName + "] " + body);
-            }
-            if (lines.isEmpty()) {
-                return "新しい通知なし";
-            }
-            return TextUtils.join("\n", lines);
-        } catch (Throwable t) {
-            return "通知を取得できません";
-        }
-    }
-
     private String resolveAppName(PackageManager pm, String pkg) {
-        if (pkg == null || pkg.isEmpty()) return "App";
+        if (pkg == null || pkg.isEmpty()) return "APP";
         try {
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
             CharSequence label = pm.getApplicationLabel(ai);
             if (label != null && label.length() > 0) {
-                return label.toString();
+                String s = label.toString();
+                return s.length() > 10 ? s.substring(0, 10) : s;
             }
         } catch (Throwable ignored) {
         }
         int idx = pkg.lastIndexOf('.');
-        return idx >= 0 ? pkg.substring(idx + 1) : pkg;
+        String fallback = idx >= 0 ? pkg.substring(idx + 1) : pkg;
+        return fallback.length() > 10 ? fallback.substring(0, 10) : fallback;
+    }
+
+    /** Crisp geometric battery icon for E-Ink header. */
+    private static final class BatteryGaugeView extends View {
+        private int level = 0;
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        BatteryGaugeView(Context context) {
+            super(context);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setColor(Color.BLACK);
+            strokePaint.setStrokeWidth(context.getResources().getDisplayMetrics().density * 1.4f);
+            fillPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setColor(Color.BLACK);
+        }
+
+        void setLevel(int level) {
+            this.level = level;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float d = getResources().getDisplayMetrics().density;
+            float w = getWidth();
+            float h = getHeight();
+            float tipW = 2f * d;
+            float bodyW = w - tipW - 1f * d;
+            float pad = 1.8f * d;
+
+            rect.set(0.7f * d, 0.7f * d, bodyW, h - 0.7f * d);
+            canvas.drawRect(rect, strokePaint);
+
+            // Terminal tip
+            canvas.drawRect(bodyW + 0.5f * d, h * 0.28f, w, h * 0.72f, fillPaint);
+
+            // Inner charge fill
+            float innerW = Math.max(0f, (bodyW - pad * 2f) * (level / 100f));
+            if (innerW > 0f) {
+                canvas.drawRect(pad, pad, pad + innerW, h - pad, fillPaint);
+            }
+        }
     }
 }
