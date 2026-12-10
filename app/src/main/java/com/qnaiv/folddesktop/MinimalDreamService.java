@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
@@ -28,16 +29,20 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Zero-Realtime Static E-Ink DreamService (Daily Edition + Pomodoro + Habits).
- * Omits clock/notifications so the static E-Ink snapshot never looks stale.
+ * Zero-Realtime Static E-Ink DreamService:
+ * Daily Edition (Date, Weather, Sunrise/Sunset, Top News) + Fold Desktop's E-Ink Grass Graph
+ * (each cell combines Focus upper-left triangle + Habit lower-right triangle).
  */
 public class MinimalDreamService extends DreamService {
 
@@ -46,6 +51,7 @@ public class MinimalDreamService extends DreamService {
     private static final String KEY_NEWS_JSON = "news_titles_json";
     private static final String KEY_NEWS_AT = "news_fetched_at";
     private static final long NEWS_CACHE_MS = 60L * 60L * 1000L;
+    private static final int GRASS_WEEKS = 10;
 
     private TextView dayOfWeekView;
     private TextView dateView;
@@ -53,14 +59,8 @@ public class MinimalDreamService extends DreamService {
     private TextView weatherSubView;
     private TextView sunTimesView;
     private LinearLayout newsContainer;
-
-    private TextView pomoValueView;
-    private TextView pomoSubView;
-    private SegmentBarView pomoBarView;
-
-    private TextView habitValueView;
-    private TextView habitSubView;
-    private SegmentBarView habitBarView;
+    private GrassGraphView grassGraphView;
+    private TextView grassSummaryView;
 
     private final SimpleDateFormat dayFormat = new SimpleDateFormat("EEEE", Locale.US);
     private final SimpleDateFormat dateFormat = new SimpleDateFormat("MM.dd", Locale.US);
@@ -80,13 +80,13 @@ public class MinimalDreamService extends DreamService {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
-        root.setPadding(padH, dp(22), padH, dp(18));
+        root.setPadding(padH, dp(20), padH, dp(16));
 
         // Header: FRIDAY / 12.11 (left) + Weather & Sunrise/Sunset (right)
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.BOTTOM);
-        header.setPadding(0, 0, 0, dp(12));
+        header.setPadding(0, 0, 0, dp(10));
 
         LinearLayout dateCol = new LinearLayout(this);
         dateCol.setOrientation(LinearLayout.VERTICAL);
@@ -100,7 +100,7 @@ public class MinimalDreamService extends DreamService {
 
         dateView = new TextView(this);
         dateView.setTextColor(Color.BLACK);
-        dateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42f);
+        dateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 40f);
         dateView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         dateView.setLetterSpacing(-0.04f);
         dateView.setFontFeatureSettings("tnum");
@@ -116,7 +116,7 @@ public class MinimalDreamService extends DreamService {
 
         weatherMainView = new TextView(this);
         weatherMainView.setTextColor(Color.BLACK);
-        weatherMainView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        weatherMainView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
         weatherMainView.setTypeface(Typeface.DEFAULT_BOLD);
         weatherMainView.setGravity(Gravity.END);
         weatherCol.addView(weatherMainView);
@@ -130,7 +130,7 @@ public class MinimalDreamService extends DreamService {
 
         sunTimesView = new TextView(this);
         sunTimesView.setTextColor(0xFF555555);
-        sunTimesView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        sunTimesView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         sunTimesView.setFontFeatureSettings("tnum");
         sunTimesView.setGravity(Gravity.END);
         sunTimesView.setPadding(0, dp(2), 0, 0);
@@ -138,7 +138,7 @@ public class MinimalDreamService extends DreamService {
 
         header.addView(weatherCol);
         root.addView(header);
-        root.addView(makeRule(dp(1), Color.BLACK, dp(10)));
+        root.addView(makeRule(dp(1), Color.BLACK, dp(8)));
 
         // TOP NEWS section
         root.addView(makeSectionLabel("TOP NEWS"));
@@ -151,89 +151,37 @@ public class MinimalDreamService extends DreamService {
         root.addView(spacer, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // POMODORO + HABITS 2-column grid
-        root.addView(makeRule(dp(1), Color.BLACK, dp(10)));
-        LinearLayout statsGrid = new LinearLayout(this);
-        statsGrid.setOrientation(LinearLayout.HORIZONTAL);
-        statsGrid.setPadding(0, 0, 0, dp(12));
+        // E-INK GRASS GRAPH (10 weeks: Focus upper-left + Habit lower-right)
+        root.addView(makeRule(dp(1), Color.BLACK, dp(8)));
+        LinearLayout grassHeader = new LinearLayout(this);
+        grassHeader.setOrientation(LinearLayout.HORIZONTAL);
+        grassHeader.setGravity(Gravity.CENTER_VERTICAL);
+        grassHeader.setPadding(0, 0, 0, dp(6));
 
-        // Left: Pomodoro
-        LinearLayout pomoCol = new LinearLayout(this);
-        pomoCol.setOrientation(LinearLayout.VERTICAL);
-        pomoCol.setPadding(0, 0, dp(12), 0);
-        pomoCol.addView(makeSectionLabel("POMODORO"));
-
-        pomoValueView = new TextView(this);
-        pomoValueView.setTextColor(Color.BLACK);
-        pomoValueView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
-        pomoValueView.setTypeface(Typeface.DEFAULT_BOLD);
-        pomoValueView.setFontFeatureSettings("tnum");
-        pomoCol.addView(pomoValueView);
-
-        pomoBarView = new SegmentBarView(this);
-        LinearLayout.LayoutParams pBarLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(8));
-        pBarLp.topMargin = dp(5);
-        pBarLp.bottomMargin = dp(4);
-        pomoCol.addView(pomoBarView, pBarLp);
-
-        pomoSubView = new TextView(this);
-        pomoSubView.setTextColor(0xFF555555);
-        pomoSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        pomoSubView.setFontFeatureSettings("tnum");
-        pomoCol.addView(pomoSubView);
-
-        statsGrid.addView(pomoCol, new LinearLayout.LayoutParams(
+        TextView grassTitle = makeSectionLabel("FOCUS × HABITS (10W)");
+        grassTitle.setPadding(0, 0, 0, 0);
+        grassHeader.addView(grassTitle, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Vertical divider
-        View vDiv = new View(this);
-        vDiv.setBackgroundColor(0xFFCCCCCC);
-        statsGrid.addView(vDiv, new LinearLayout.LayoutParams(
-                1, LinearLayout.LayoutParams.MATCH_PARENT));
+        grassSummaryView = new TextView(this);
+        grassSummaryView.setTextColor(Color.BLACK);
+        grassSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        grassSummaryView.setTypeface(Typeface.DEFAULT_BOLD);
+        grassSummaryView.setFontFeatureSettings("tnum");
+        grassHeader.addView(grassSummaryView);
+        root.addView(grassHeader);
 
-        // Right: Habits
-        LinearLayout habitCol = new LinearLayout(this);
-        habitCol.setOrientation(LinearLayout.VERTICAL);
-        habitCol.setPadding(dp(12), 0, 0, 0);
-        habitCol.addView(makeSectionLabel("HABITS"));
+        grassGraphView = new GrassGraphView(this);
+        LinearLayout.LayoutParams grassLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(148));
+        grassLp.bottomMargin = dp(6);
+        root.addView(grassGraphView, grassLp);
 
-        habitValueView = new TextView(this);
-        habitValueView.setTextColor(Color.BLACK);
-        habitValueView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
-        habitValueView.setTypeface(Typeface.DEFAULT_BOLD);
-        habitValueView.setFontFeatureSettings("tnum");
-        habitCol.addView(habitValueView);
-
-        habitBarView = new SegmentBarView(this);
-        LinearLayout.LayoutParams hBarLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(8));
-        hBarLp.topMargin = dp(5);
-        hBarLp.bottomMargin = dp(4);
-        habitCol.addView(habitBarView, hBarLp);
-
-        habitSubView = new TextView(this);
-        habitSubView.setTextColor(0xFF555555);
-        habitSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        habitSubView.setFontFeatureSettings("tnum");
-        habitCol.addView(habitSubView);
-
-        statsGrid.addView(habitCol, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        root.addView(statsGrid);
-
-        // Footer
-        root.addView(makeRule(dp(1), Color.BLACK, dp(7)));
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        TextView fLeft = makeFooterText("DAILY EDITION");
-        TextView fRight = makeFooterText("0mW STANDBY");
-        fRight.setGravity(Gravity.END);
-        footer.addView(fLeft, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        footer.addView(fRight);
-        root.addView(footer);
+        TextView legendView = new TextView(this);
+        legendView.setText("◤ 集中(左上)   ◢ 習慣(右下: 斜線=一部 / 塗=全完了)   太枠=今日");
+        legendView.setTextColor(0xFF555555);
+        legendView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        root.addView(legendView);
 
         setContentView(root);
         updateDisplay();
@@ -270,17 +218,7 @@ public class MinimalDreamService extends DreamService {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setLetterSpacing(0.14f);
-        tv.setPadding(0, 0, 0, dp(5));
-        return tv;
-    }
-
-    private TextView makeFooterText(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(0xFF666666);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setLetterSpacing(0.12f);
+        tv.setPadding(0, 0, 0, dp(4));
         return tv;
     }
 
@@ -295,8 +233,7 @@ public class MinimalDreamService extends DreamService {
         updateWeatherViews();
         sunTimesView.setText(computeSunTimesText());
         updateNewsViews();
-        updatePomodoroViews(now);
-        updateHabitViews(now);
+        updateGrassData(now);
     }
 
     private void updateWeatherViews() {
@@ -348,12 +285,9 @@ public class MinimalDreamService extends DreamService {
         try {
             Calendar cal = Calendar.getInstance();
             int dayOfYear = cal.get(Calendar.DAY_OF_YEAR);
-            double lat = 35.68;
-            double lng = 139.77;
             double tzOffsetHours = cal.getTimeZone().getOffset(cal.getTimeInMillis()) / 3600000.0;
-
-            String rise = calcSunEvent(dayOfYear, lat, lng, tzOffsetHours, true);
-            String set = calcSunEvent(dayOfYear, lat, lng, tzOffsetHours, false);
+            String rise = calcSunEvent(dayOfYear, 35.68, 139.77, tzOffsetHours, true);
+            String set = calcSunEvent(dayOfYear, 35.68, 139.77, tzOffsetHours, false);
             return "☀ " + rise + " — " + set;
         } catch (Throwable ignored) {
             return "";
@@ -369,17 +303,14 @@ public class MinimalDreamService extends DreamService {
         l = ((l % 360.0) + 360.0) % 360.0;
         double ra = Math.toDegrees(Math.atan(0.91764 * Math.tan(Math.toRadians(l))));
         ra = ((ra % 360.0) + 360.0) % 360.0;
-        double lQuad = Math.floor(l / 90.0) * 90.0;
-        double rQuad = Math.floor(ra / 90.0) * 90.0;
-        ra = (ra + (lQuad - rQuad)) / 15.0;
+        ra = (ra + (Math.floor(l / 90.0) * 90.0 - Math.floor(ra / 90.0) * 90.0)) / 15.0;
 
         double sinDec = 0.39782 * Math.sin(Math.toRadians(l));
         double cosDec = Math.cos(Math.asin(sinDec));
         double cosH = (Math.cos(Math.toRadians(90.833)) - (sinDec * Math.sin(Math.toRadians(lat))))
                 / (cosDec * Math.cos(Math.toRadians(lat)));
         cosH = Math.max(-1.0, Math.min(1.0, cosH));
-        double h = sunrise ? (360.0 - Math.toDegrees(Math.acos(cosH))) : Math.toDegrees(Math.acos(cosH));
-        h /= 15.0;
+        double h = (sunrise ? (360.0 - Math.toDegrees(Math.acos(cosH))) : Math.toDegrees(Math.acos(cosH))) / 15.0;
         double localT = h + ra - (0.06571 * t) - 6.622;
         double ut = ((localT - lngHour) % 24.0 + 24.0) % 24.0;
         double local = ((ut + tz) % 24.0 + 24.0) % 24.0;
@@ -394,31 +325,31 @@ public class MinimalDreamService extends DreamService {
             TextView empty = new TextView(this);
             empty.setText("ニュースを読み込み中…");
             empty.setTextColor(0xFF555555);
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             newsContainer.addView(empty);
             return;
         }
-        int count = Math.min(items.size(), 4);
+        int count = Math.min(items.size(), 3);
         for (int i = 0; i < count; i++) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.TOP);
-            row.setPadding(0, dp(6), 0, dp(6));
+            row.setPadding(0, dp(5), 0, dp(5));
 
             TextView numView = new TextView(this);
             numView.setText(String.format(Locale.US, "%02d", i + 1));
             numView.setTextColor(0xFF666666);
-            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
             numView.setTypeface(Typeface.DEFAULT_BOLD);
             numView.setFontFeatureSettings("tnum");
             numView.setPadding(0, dp(2), 0, 0);
             row.addView(numView, new LinearLayout.LayoutParams(
-                    dp(24), LinearLayout.LayoutParams.WRAP_CONTENT));
+                    dp(22), LinearLayout.LayoutParams.WRAP_CONTENT));
 
             TextView titleView = new TextView(this);
             titleView.setText(items.get(i));
             titleView.setTextColor(Color.BLACK);
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             titleView.setLineSpacing(dp(2), 1.0f);
             titleView.setMaxLines(2);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
@@ -432,81 +363,85 @@ public class MinimalDreamService extends DreamService {
         }
     }
 
-    private void updatePomodoroViews(Date now) {
-        try {
-            SharedPreferences sp = getSharedPreferences("focus", Context.MODE_PRIVATE);
-            String today = ymdFormat.format(now);
-            String setsDate = sp.getString("pmSetsDate", "");
-            int sets = today.equals(setsDate) ? sp.getInt("pmSets", 0) : 0;
-            int goal = Math.max(1, sp.getInt("goalSets", 8));
-            int focusMin = sp.getInt("pomoFocus", 25);
+    private void updateGrassData(Date now) {
+        Map<String, Integer> focusLevels = new HashMap<>();
+        Map<String, Integer> habitStages = new HashMap<>();
+        String todayStr = ymdFormat.format(now);
+        int todayPomoSets = 0;
+        int goalSets = 8;
+        int todayHabitDone = 0;
+        int totalHabits = 0;
 
-            pomoValueView.setText(sets + " / " + goal + " SETS");
-            pomoBarView.setProgress(sets, Math.min(goal, 10));
-            pomoSubView.setText((sets * focusMin) + " MIN TODAY");
-        } catch (Throwable ignored) {
-            pomoValueView.setText("0 SETS");
-            pomoBarView.setProgress(0, 8);
-            pomoSubView.setText("");
-        }
-    }
-
-    private void updateHabitViews(Date now) {
         try {
-            SharedPreferences sp = getSharedPreferences("habit", Context.MODE_PRIVATE);
-            String exRaw = sp.getString("exercises", "");
-            int total = 0;
-            if (exRaw != null && !exRaw.isEmpty()) {
-                total = new JSONArray(exRaw).length();
+            SharedPreferences focusSp = getSharedPreferences("focus", Context.MODE_PRIVATE);
+            goalSets = Math.max(1, focusSp.getInt("goalSets", 8));
+            String setsDate = focusSp.getString("pmSetsDate", "");
+            if (todayStr.equals(setsDate)) {
+                todayPomoSets = focusSp.getInt("pmSets", 0);
             }
 
-            String doneRaw = sp.getString("done", "");
-            int doneToday = 0;
-            int streak = 0;
-            if (doneRaw != null && !doneRaw.isEmpty()) {
+            Map<String, Integer> setsByDay = new HashMap<>();
+            String sessionsRaw = focusSp.getString("sessions", "");
+            if (sessionsRaw != null && !sessionsRaw.isEmpty()) {
+                JSONArray arr = new JSONArray(sessionsRaw);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    long t = o.optLong("t", 0L);
+                    int s = o.optInt("s", 0);
+                    if (t > 0 && s > 0) {
+                        String ds = ymdFormat.format(new Date(t));
+                        setsByDay.put(ds, setsByDay.getOrDefault(ds, 0) + s);
+                    }
+                }
+            }
+            // Ensure today's live pmSets is reflected even before session flush
+            if (todayPomoSets > setsByDay.getOrDefault(todayStr, 0)) {
+                setsByDay.put(todayStr, todayPomoSets);
+            }
+            for (Map.Entry<String, Integer> e : setsByDay.entrySet()) {
+                int s = e.getValue();
+                int lvl = (s <= 0) ? 0 : (s == 1 ? 1 : (s <= 3 ? 2 : (s <= 5 ? 3 : 4)));
+                focusLevels.put(e.getKey(), lvl);
+            }
+        } catch (Throwable ignored) {
+        }
+
+        try {
+            SharedPreferences habitSp = getSharedPreferences("habit", Context.MODE_PRIVATE);
+            String exRaw = habitSp.getString("exercises", "");
+            if (exRaw != null && !exRaw.isEmpty()) {
+                totalHabits = new JSONArray(exRaw).length();
+            }
+            String doneRaw = habitSp.getString("done", "");
+            if (totalHabits > 0 && doneRaw != null && !doneRaw.isEmpty()) {
                 JSONObject doneObj = new JSONObject(doneRaw);
-                String todayStr = ymdFormat.format(now);
-                JSONArray todayArr = doneObj.optJSONArray(todayStr);
-                if (todayArr != null) {
-                    Set<String> uniqueIds = new HashSet<>();
-                    for (int i = 0; i < todayArr.length(); i++) {
-                        JSONObject item = todayArr.optJSONObject(i);
-                        if (item != null) {
-                            String id = item.optString("e", "");
-                            if (!id.isEmpty()) uniqueIds.add(id);
+                Iterator<String> keys = doneObj.keys();
+                while (keys.hasNext()) {
+                    String ds = keys.next();
+                    JSONArray arr = doneObj.optJSONArray(ds);
+                    if (arr == null) continue;
+                    Set<String> unique = new HashSet<>();
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject d = arr.optJSONObject(i);
+                        if (d != null) {
+                            String id = d.optString("e", "");
+                            if (!id.isEmpty()) unique.add(id);
                         }
                     }
-                    doneToday = uniqueIds.size();
-                }
-
-                // Count consecutive days with >=1 completed habit
-                Calendar cal = Calendar.getInstance();
-                cal.setTime(now);
-                for (int d = 0; d < 90; d++) {
-                    String ds = ymdFormat.format(cal.getTime());
-                    JSONArray arr = doneObj.optJSONArray(ds);
-                    if (arr != null && arr.length() > 0) {
-                        streak++;
-                    } else if (d > 0) {
-                        break;
+                    int doneCount = unique.size();
+                    if (ds.equals(todayStr)) {
+                        todayHabitDone = doneCount;
                     }
-                    cal.add(Calendar.DAY_OF_YEAR, -1);
+                    int stage = (doneCount <= 0) ? 0 : (doneCount >= totalHabits ? 2 : 1);
+                    habitStages.put(ds, stage);
                 }
             }
-
-            if (total > 0) {
-                habitValueView.setText(doneToday + " / " + total + " DONE");
-                habitBarView.setProgress(doneToday, Math.min(total, 10));
-            } else {
-                habitValueView.setText(doneToday + " DONE");
-                habitBarView.setProgress(doneToday > 0 ? 1 : 0, 1);
-            }
-            habitSubView.setText(streak > 0 ? ("STREAK " + streak + "D") : "TODAY");
         } catch (Throwable ignored) {
-            habitValueView.setText("0 DONE");
-            habitBarView.setProgress(0, 1);
-            habitSubView.setText("");
         }
+
+        grassSummaryView.setText("POMO " + todayPomoSets + "/" + goalSets + " · HABIT " + todayHabitDone + "/" + totalHabits);
+        grassGraphView.setData(GRASS_WEEKS, todayStr, focusLevels, habitStages);
     }
 
     private List<String> readCachedNewsList() {
@@ -596,45 +531,134 @@ public class MinimalDreamService extends DreamService {
         return titles;
     }
 
-    /** Segmented progress bar for E-Ink (crisp solid vs outlined blocks). */
-    private static final class SegmentBarView extends View {
-        private int filled = 0;
-        private int total = 8;
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /**
+     * Faithful port of Fold Desktop's E2Grass / E2GrassCell:
+     * Each day cell is split diagonally:
+     * - Upper-left triangle = Focus level (0..4: horizontal bars or solid fill)
+     * - Lower-right triangle = Habit stage (0..2: diagonal hatch or solid fill)
+     */
+    private static final class GrassGraphView extends View {
+        private int weeks = 10;
+        private String todayStr = "";
+        private Map<String, Integer> focusLevels = new HashMap<>();
+        private Map<String, Integer> habitStages = new HashMap<>();
 
-        SegmentBarView(Context context) {
+        private final Paint inkFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderNormal = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderToday = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint hatchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path triFocus = new Path();
+        private final Path triHabit = new Path();
+        private final SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+
+        GrassGraphView(Context context) {
             super(context);
-            fillPaint.setStyle(Paint.Style.FILL);
-            fillPaint.setColor(Color.BLACK);
-            strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setColor(Color.BLACK);
-            strokePaint.setStrokeWidth(context.getResources().getDisplayMetrics().density * 1.1f);
+            float d = context.getResources().getDisplayMetrics().density;
+            inkFill.setStyle(Paint.Style.FILL);
+            inkFill.setColor(Color.BLACK);
+
+            borderNormal.setStyle(Paint.Style.STROKE);
+            borderNormal.setColor(Color.BLACK);
+            borderNormal.setStrokeWidth(1.2f * d);
+
+            borderToday.setStyle(Paint.Style.STROKE);
+            borderToday.setColor(Color.BLACK);
+            borderToday.setStrokeWidth(2.2f * d);
+
+            hatchPaint.setStyle(Paint.Style.STROKE);
+            hatchPaint.setColor(Color.BLACK);
+            hatchPaint.setStrokeWidth(1.8f * d);
         }
 
-        void setProgress(int filled, int total) {
-            this.total = Math.max(1, total);
-            this.filled = Math.max(0, Math.min(this.total, filled));
+        void setData(int weeks, String todayStr,
+                     Map<String, Integer> focusLevels, Map<String, Integer> habitStages) {
+            this.weeks = Math.max(1, weeks);
+            this.todayStr = todayStr;
+            this.focusLevels = focusLevels;
+            this.habitStages = habitStages;
             invalidate();
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
             float d = getResources().getDisplayMetrics().density;
-            float w = getWidth();
-            float h = getHeight();
-            float gap = 3f * d;
-            float segW = (w - gap * (total - 1)) / total;
-            if (segW <= 1f) return;
-            for (int i = 0; i < total; i++) {
-                float left = i * (segW + gap);
-                float right = left + segW;
-                if (i < filled) {
-                    canvas.drawRect(left, 0f, right, h, fillPaint);
-                } else {
-                    canvas.drawRect(left + 0.6f * d, 0.6f * d, right - 0.6f * d, h - 0.6f * d, strokePaint);
+            float gap = 2.5f * d;
+            float totalW = getWidth();
+            float totalH = getHeight();
+            float cellW = (totalW - gap * (weeks - 1)) / weeks;
+            float cellH = (totalH - gap * 6f) / 7f;
+            float cell = Math.min(cellW, cellH);
+            if (cell <= 2f) return;
+
+            float gridW = cell * weeks + gap * (weeks - 1);
+            float offsetX = (totalW - gridW) / 2f;
+
+            Calendar cal = Calendar.getInstance();
+            int dow = cal.get(Calendar.DAY_OF_WEEK); // 1=Sun..7=Sat
+            cal.add(Calendar.DAY_OF_YEAR, -(dow - 1) - ((weeks - 1) * 7));
+
+            for (int w = 0; w < weeks; w++) {
+                for (int r = 0; r < 7; r++) {
+                    String ds = fmt.format(cal.getTime());
+                    int focus = focusLevels.getOrDefault(ds, 0);
+                    int habit = habitStages.getOrDefault(ds, 0);
+                    boolean isToday = ds.equals(todayStr);
+
+                    float x = offsetX + w * (cell + gap);
+                    float y = r * (cell + gap);
+                    drawCell(canvas, x, y, cell, focus, habit, isToday, d);
+
+                    cal.add(Calendar.DAY_OF_YEAR, 1);
                 }
             }
+        }
+
+        private void drawCell(Canvas canvas, float x, float y, float size,
+                              int focusLevel, int habitStage, boolean isToday, float d) {
+            triFocus.reset();
+            triFocus.moveTo(x, y);
+            triFocus.lineTo(x + size, y);
+            triFocus.lineTo(x, y + size);
+            triFocus.close();
+
+            triHabit.reset();
+            triHabit.moveTo(x + size, y);
+            triHabit.lineTo(x + size, y + size);
+            triHabit.lineTo(x, y + size);
+            triHabit.close();
+
+            // Upper-left: Focus
+            if (focusLevel >= 4) {
+                canvas.drawPath(triFocus, inkFill);
+            } else if (focusLevel > 0) {
+                canvas.save();
+                canvas.clipPath(triFocus);
+                float barH = size * 0.17f;
+                float barGap = size * 0.10f;
+                for (int i = 0; i < focusLevel; i++) {
+                    float top = y + i * (barH + barGap);
+                    canvas.drawRect(x, top, x + size, top + barH, inkFill);
+                }
+                canvas.restore();
+            }
+
+            // Lower-right: Habit
+            if (habitStage >= 2) {
+                canvas.drawPath(triHabit, inkFill);
+            } else if (habitStage == 1) {
+                canvas.save();
+                canvas.clipPath(triHabit);
+                float step = 5.5f * d;
+                for (float offset = -size; offset < size * 2f; offset += step) {
+                    canvas.drawLine(x + offset, y + size, x + offset + size, y, hatchPaint);
+                }
+                canvas.restore();
+            }
+
+            // Cell border
+            Paint bp = isToday ? borderToday : borderNormal;
+            float inset = bp.getStrokeWidth() / 2f;
+            canvas.drawRect(x + inset, y + inset, x + size - inset, y + size - inset, bp);
         }
     }
 }
