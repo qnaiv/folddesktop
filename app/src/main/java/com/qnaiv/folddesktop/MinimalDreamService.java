@@ -7,8 +7,10 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
+import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.service.dreams.DreamService;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -22,6 +24,7 @@ import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserFactory;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -70,6 +73,11 @@ public class MinimalDreamService extends DreamService {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile boolean fetchingNews = false;
+    private boolean isPreviewMode = false;
+
+    private final Runnable einkRefreshRunnable = this::triggerEinkFullRefresh;
+    private final Runnable deepSleepRunnable = this::enterDeepSleepAfterDraw;
+    private final Runnable watchdogFinishRunnable = this::finishSafely;
 
     @Override
     public void onAttachedToWindow() {
@@ -270,6 +278,7 @@ public class MinimalDreamService extends DreamService {
         setContentView(root);
         updateDisplay();
         refreshNewsIfNeeded();
+        scheduleSleepSequence();
     }
 
     @Override
@@ -281,12 +290,85 @@ public class MinimalDreamService extends DreamService {
         }
         updateDisplay();
         refreshNewsIfNeeded();
+        scheduleSleepSequence();
+    }
+
+    @Override
+    public void onDreamingStopped() {
+        cancelSleepSequence();
+        super.onDreamingStopped();
+    }
+
+    @Override
+    public void onDetachedFromWindow() {
+        cancelSleepSequence();
+        super.onDetachedFromWindow();
     }
 
     @Override
     public void onDestroy() {
+        cancelSleepSequence();
         executor.shutdownNow();
         super.onDestroy();
+    }
+
+    /**
+     * Mirrors Minimal Phone's stock MyDreamService:
+     * 1) 500ms: full GC16 E-Ink refresh (DisplayManager.setRefreshMode(5)) to clear ghosting.
+     * 2) 1500ms: transition from Dreaming (Display State=ON) to Asleep (Display State=OFF, 0 mW)
+     *    via MinimalSleepService.lockScreenNow() -> PowerManager.goToSleep(), with finish() fallback
+     *    and 2500ms watchdog so the device can NEVER stay stuck in Dreaming overnight.
+     */
+    private void scheduleSleepSequence() {
+        cancelSleepSequence();
+        mainHandler.postDelayed(einkRefreshRunnable, 500L);
+        mainHandler.postDelayed(deepSleepRunnable, 1500L);
+        mainHandler.postDelayed(watchdogFinishRunnable, 2500L);
+    }
+
+    private void cancelSleepSequence() {
+        mainHandler.removeCallbacks(einkRefreshRunnable);
+        mainHandler.removeCallbacks(deepSleepRunnable);
+        mainHandler.removeCallbacks(watchdogFinishRunnable);
+    }
+
+    private void triggerEinkFullRefresh() {
+        try {
+            DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            if (dm != null) {
+                Method m = DisplayManager.class.getMethod("setRefreshMode", Integer.TYPE);
+                m.setAccessible(true);
+                m.invoke(dm, 5);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void enterDeepSleepAfterDraw() {
+        try {
+            if (Settings.Secure.getInt(getContentResolver(), "isDream", 0) == 1) {
+                isPreviewMode = true;
+                try {
+                    Settings.Secure.putInt(getContentResolver(), "isDream", 0);
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!MinimalSleepService.lockScreenNow()) {
+            finishSafely();
+        }
+    }
+
+    private void finishSafely() {
+        if (isPreviewMode) {
+            return;
+        }
+        try {
+            finish();
+        } catch (Throwable ignored) {
+        }
     }
 
     private View makeRule(int heightPx, int color, int bottomMarginPx) {
@@ -632,8 +714,8 @@ public class MinimalDreamService extends DreamService {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(NEWS_RSS_URL).openConnection();
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(6000);
+            conn.setConnectTimeout(1000);
+            conn.setReadTimeout(1000);
             conn.setRequestProperty("User-Agent", "FoldDesktop");
             try (InputStream is = conn.getInputStream();
                  InputStreamReader reader = new InputStreamReader(is, StandardCharsets.UTF_8)) {

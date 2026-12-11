@@ -4,16 +4,14 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Color;
-import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -27,14 +25,17 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * E-Ink News reader Activity launched from the Eink2 "ニュース" tab.
+ * Retro-OS E-Ink News ("ニュース") desktop screen styled with E2Desktop wallpaper,
+ * E2MenuBar, E2Window ("ニュース"), E2Button, E2Chip, E2DottedLine, and E2HintBar.
  */
 public class NewsActivity extends Activity {
 
@@ -43,6 +44,7 @@ public class NewsActivity extends Activity {
     private static final String KEY_NEWS_JSON = "news_titles_json";
     private static final String KEY_NEWS_AT = "news_fetched_at";
 
+    private FrameLayout menuBarSlot;
     private LinearLayout listContainer;
     private TextView statusView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -84,43 +86,92 @@ public class NewsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        LinearLayout root = Eink2NavHelper.createDesktopRoot(this);
 
-        // Unified E2MenuBar at the top
-        root.addView(Eink2NavHelper.buildMenuBar(this, "ニュース"));
+        // Top E2MenuBar
+        menuBarSlot = new FrameLayout(this);
+        menuBarSlot.addView(Eink2NavHelper.buildMenuBar(this, "ニュース"));
+        root.addView(menuBarSlot, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        int padH = dp(16);
-        LinearLayout subBar = new LinearLayout(this);
-        subBar.setOrientation(LinearLayout.HORIZONTAL);
-        subBar.setGravity(Gravity.CENTER_VERTICAL);
-        subBar.setPadding(padH, dp(8), padH, dp(6));
+        // Desktop workspace padding (14dp x 11dp) letting the dotted wallpaper frame the window
+        FrameLayout desktopArea = new FrameLayout(this);
+        desktopArea.setClipToPadding(false);
+        desktopArea.setPadding(dp(14), dp(11), dp(14), dp(11));
+
+        // Window interior: top action bar + 2dp Ink rule + scrollable headline list
+        LinearLayout winBody = new LinearLayout(this);
+        winBody.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(12), dp(7), dp(12), dp(7));
+
+        toolbar.addView(Eink2NavHelper.createE2Chip(this, "Yahoo! トピックス", false));
+        toolbar.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
 
         statusView = new TextView(this);
-        statusView.setTextColor(0xFF555555);
-        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        subBar.addView(statusView, new LinearLayout.LayoutParams(
+        Eink2NavHelper.applyE2Text(statusView, this, 12.5f, Eink2NavHelper.COLOR_INK, 0.5f);
+        statusView.setSingleLine(true);
+        statusView.setEllipsize(TextUtils.TruncateAt.END);
+        toolbar.addView(statusView, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView refreshBtn = makeTopButton("更新");
-        refreshBtn.setOnClickListener(v -> loadNews());
-        subBar.addView(refreshBtn);
+        toolbar.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+        toolbar.addView(Eink2NavHelper.createE2Button(this, "更新", false, this::loadNews));
 
-        root.addView(subBar);
-        root.addView(makeRule(1, 0xFFCCCCCC));
+        winBody.addView(toolbar);
+        winBody.addView(Eink2NavHelper.createSolidRule(this, 2));
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
-        listContainer.setPadding(padH, 0, padH, dp(12));
-        scroll.addView(listContainer);
-        root.addView(scroll, new LinearLayout.LayoutParams(
+        listContainer.setPadding(dp(12), dp(4), dp(12), dp(10));
+        scroll.addView(listContainer, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+        winBody.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        View newsWindow = Eink2NavHelper.wrapInE2Window(
+                this,
+                "ニュース",
+                true,
+                () -> Eink2NavHelper.navigateTo(this, "ホーム"),
+                winBody,
+                true);
+
+        desktopArea.addView(newsWindow, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        root.addView(desktopArea, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Bottom E2HintBar
+        root.addView(Eink2NavHelper.buildHintBar(
+                this,
+                new String[][]{{"タップ", "記事を開く"}, {"戻る", "デスクトップ"}},
+                "eink テーマ2"));
 
         setContentView(root);
         showCachedTitles();
         loadNews();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (menuBarSlot != null) {
+            menuBarSlot.removeAllViews();
+            menuBarSlot.addView(Eink2NavHelper.buildMenuBar(this, "ニュース"));
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        Eink2NavHelper.navigateTo(this, "ホーム");
     }
 
     @Override
@@ -129,30 +180,8 @@ public class NewsActivity extends Activity {
         super.onDestroy();
     }
 
-    private TextView makeTopButton(String label) {
-        TextView tv = new TextView(this);
-        tv.setText(label);
-        tv.setTextColor(Color.BLACK);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(dp(10), dp(5), dp(10), dp(5));
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setStroke(dp(1) + 1, Color.BLACK);
-        tv.setBackground(bg);
-        return tv;
-    }
-
-    private View makeRule(int heightPx, int color) {
-        View v = new View(this);
-        v.setBackgroundColor(color);
-        v.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, heightPx));
-        return v;
-    }
-
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return Eink2NavHelper.dp(this, value);
     }
 
     private void showCachedTitles() {
@@ -167,6 +196,11 @@ public class NewsActivity extends Activity {
                 if (!t.isEmpty()) list.add(new Article(t, "", ""));
             }
             if (!list.isEmpty()) {
+                long at = sp.getLong(KEY_NEWS_AT, 0L);
+                if (at > 0L) {
+                    statusView.setText(list.size() + "件 · "
+                            + new SimpleDateFormat("HH:mm", Locale.JAPAN).format(new Date(at)));
+                }
                 renderArticles(list);
             }
         } catch (Throwable ignored) {
@@ -174,10 +208,11 @@ public class NewsActivity extends Activity {
     }
 
     private void loadNews() {
-        statusView.setText("Yahoo!ニュースを取得中…");
+        statusView.setText("取得中...");
         executor.execute(() -> {
             try {
                 List<Article> items = fetchArticles();
+                final long nowMs = System.currentTimeMillis();
                 if (!items.isEmpty()) {
                     JSONArray arr = new JSONArray();
                     for (Article a : items) {
@@ -186,66 +221,76 @@ public class NewsActivity extends Activity {
                     getSharedPreferences(DREAM_PREFS, Context.MODE_PRIVATE)
                             .edit()
                             .putString(KEY_NEWS_JSON, arr.toString())
-                            .putLong(KEY_NEWS_AT, System.currentTimeMillis())
+                            .putLong(KEY_NEWS_AT, nowMs)
                             .apply();
                 }
                 mainHandler.post(() -> {
                     if (items.isEmpty()) {
-                        statusView.setText("記事を取得できませんでした");
+                        statusView.setText("取得できませんでした");
                     } else {
-                        statusView.setText("タップでブラウザを開く (" + items.size() + "件)");
+                        String hm = new SimpleDateFormat("HH:mm", Locale.JAPAN).format(new Date(nowMs));
+                        statusView.setText(items.size() + "件 · " + hm + "更新");
                         renderArticles(items);
                     }
                 });
             } catch (Throwable t) {
-                mainHandler.post(() -> statusView.setText("読み込みエラー（オフライン）"));
+                mainHandler.post(() -> statusView.setText("オフライン（キャッシュ表示）"));
             }
         });
     }
 
     private void renderArticles(List<Article> items) {
         listContainer.removeAllViews();
-        Typeface mediumTf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         for (int i = 0; i < items.size(); i++) {
             final Article a = items.get(i);
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.TOP);
-            row.setPadding(0, dp(10), 0, dp(10));
+            row.setPadding(dp(4), dp(9), dp(4), dp(9));
 
             TextView numView = new TextView(this);
             numView.setText(String.format(Locale.US, "%02d", i + 1));
-            numView.setTextColor(0xFF555555);
-            numView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            numView.setTypeface(Typeface.DEFAULT_BOLD);
-            numView.setFontFeatureSettings("tnum");
-            numView.setPadding(0, dp(2), 0, 0);
-            row.addView(numView, new LinearLayout.LayoutParams(
-                    dp(28), LinearLayout.LayoutParams.WRAP_CONTENT));
+            Eink2NavHelper.applyE2Text(numView, this, 12f, Eink2NavHelper.COLOR_PAPER, 0f);
+            numView.setBackgroundColor(Eink2NavHelper.COLOR_INK);
+            numView.setPadding(dp(5), dp(1), dp(5), dp(1));
+            LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            numLp.topMargin = dp(2);
+            numLp.rightMargin = dp(9);
+            row.addView(numView, numLp);
 
             TextView titleView = new TextView(this);
             titleView.setText(a.title);
-            titleView.setTextColor(Color.BLACK);
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-            titleView.setTypeface(mediumTf);
-            titleView.setLineSpacing(dp(2), 1.05f);
+            Eink2NavHelper.applyE2Text(titleView, this, 15f, Eink2NavHelper.COLOR_INK, 0.3f);
+            titleView.setLineSpacing(dp(3), 1f);
             titleView.setMaxLines(2);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(titleView, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             if (!TextUtils.isEmpty(a.link)) {
-                row.setOnClickListener(v -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(a.link)));
-                    } catch (Throwable ignored) {
-                    }
-                });
+                row.setOnClickListener(v -> openArticleLink(a.link));
             }
             listContainer.addView(row);
             if (i < items.size() - 1) {
-                listContainer.addView(makeRule(1, 0xFFE0E0E0));
+                listContainer.addView(Eink2NavHelper.createDottedLine(this));
             }
+        }
+    }
+
+    private void openArticleLink(String url) {
+        try {
+            Intent einkBro = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            einkBro.setPackage("info.plateaukao.einkbro");
+            if (einkBro.resolveActivity(getPackageManager()) != null) {
+                startActivity(einkBro);
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable ignored) {
         }
     }
 

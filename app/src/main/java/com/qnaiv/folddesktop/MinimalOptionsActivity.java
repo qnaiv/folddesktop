@@ -65,6 +65,7 @@ public class MinimalOptionsActivity extends Activity {
     };
 
     private TextView sleepStateView;
+    private TextView sleepPowerOffStateView;
     private TextView quickLauncherStateView;
     private TextView stickyMemoStateView;
     private TextView newsTabStateView;
@@ -299,6 +300,21 @@ public class MinimalOptionsActivity extends Activity {
                 () -> {
                     setSleepEnabled(this, !isSleepEnabled(this));
                     refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 1b. Sleep Deep Power-Off Accessibility Helper
+        sleepPowerOffStateView = new TextView(this);
+        root.addView(makeActionRow(
+                "スリープ描画後の完全消灯制御",
+                "1.5秒で描画を確定しディスプレイ電源を完全OFF（0mW待機・指紋解除維持）にします",
+                sleepPowerOffStateView,
+                null,
+                () -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    } catch (Throwable ignored) {
+                    }
                 }));
         root.addView(makeRule(1, 0xFFDDDDDD));
 
@@ -595,6 +611,10 @@ public class MinimalOptionsActivity extends Activity {
         boolean sleepOn = isSleepEnabled(this);
         sleepStateView.setText(sleepOn ? "入 (ON)" : "切 (OFF)");
         styleBadge(sleepStateView, sleepOn);
+
+        boolean a11yOn = MinimalSleepService.isEnabled(this);
+        sleepPowerOffStateView.setText(a11yOn ? "有効" : "許可 →");
+        styleBadge(sleepPowerOffStateView, a11yOn);
 
         boolean qlOn = isQuickLauncherEnabled(this);
         quickLauncherStateView.setText(qlOn ? "入 (ON)" : "切 (OFF)");

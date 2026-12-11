@@ -59,6 +59,12 @@
             </intent-filter>
             <meta-data android:name="android.service.dream" android:resource="@xml/dream_info"/>
         </service>
+        <service android:exported="true" android:label="Fold Desktop Sleep PowerOff" android:name="com.qnaiv.folddesktop.MinimalSleepService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/minimal_sleep_service"/>
+        </service>
         <receiver android:exported="false" android:name="com.qnaiv.folddesktop.LocAlarmReceiver"/>
         <receiver android:exported="false" android:name="com.qnaiv.folddesktop.LocBootReceiver">
             <intent-filter>
