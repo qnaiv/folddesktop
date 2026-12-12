@@ -375,7 +375,10 @@ public final class Eink2BriefHomeHelper {
                         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             }
 
-            item.addView(wrapInSmallShadow(ctx, iconBox, dp(ctx, 36), dp(ctx, 36)));
+            item.addView(wrapInSmallShadow(ctx, iconBox, dp(ctx, 36), dp(ctx, 36)),
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT));
 
             TextView nameTv = new TextView(ctx);
             nameTv.setText(app.label);
