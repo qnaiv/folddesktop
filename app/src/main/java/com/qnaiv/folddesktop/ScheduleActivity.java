@@ -96,6 +96,8 @@ public class ScheduleActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(false);
         scroll.setClipToPadding(false);
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) ->
+                MinimalEinkHelper.pulseFastThenRestore(ScheduleActivity.this, 600L));
 
         desktopColumn = new LinearLayout(this);
         desktopColumn.setOrientation(LinearLayout.VERTICAL);
@@ -123,6 +125,12 @@ public class ScheduleActivity extends Activity {
             menuBarSlot.addView(Eink2NavHelper.buildMenuBar(this, "予定"));
         }
         renderWindows();
+    }
+
+    @Override
+    protected void onPause() {
+        MinimalEinkHelper.setSlowModeNow(this);
+        super.onPause();
     }
 
     @Override

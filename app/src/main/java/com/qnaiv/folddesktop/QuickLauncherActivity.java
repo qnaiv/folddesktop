@@ -233,6 +233,7 @@ public class QuickLauncherActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override
             public void afterTextChanged(Editable s) {
+                MinimalEinkHelper.pulseFastThenRestore(QuickLauncherActivity.this, 900L);
                 selectedIndex = 0;
                 updateResults(s != null ? s.toString() : "");
             }
@@ -266,6 +267,18 @@ public class QuickLauncherActivity extends Activity {
         });
 
         applyInitialIntent(getIntent());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        MinimalEinkHelper.pulseFastThenRestore(this, 1000L);
+    }
+
+    @Override
+    protected void onPause() {
+        MinimalEinkHelper.setSlowModeNow(this);
+        super.onPause();
     }
 
     @Override

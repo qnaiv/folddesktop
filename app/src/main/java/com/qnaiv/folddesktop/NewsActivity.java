@@ -126,6 +126,8 @@ public class NewsActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) ->
+                MinimalEinkHelper.pulseFastThenRestore(NewsActivity.this, 600L));
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         listContainer.setPadding(dp(12), dp(4), dp(12), dp(10));
@@ -167,6 +169,12 @@ public class NewsActivity extends Activity {
             menuBarSlot.removeAllViews();
             menuBarSlot.addView(Eink2NavHelper.buildMenuBar(this, "ニュース"));
         }
+    }
+
+    @Override
+    protected void onPause() {
+        MinimalEinkHelper.setSlowModeNow(this);
+        super.onPause();
     }
 
     @Override

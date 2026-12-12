@@ -505,6 +505,15 @@ public final class Eink2NavHelper {
         return -1;
     }
 
+    public static void navigateToActivity(Context ctx, Class<?> activityCls) {
+        try {
+            Intent i = new Intent(ctx, activityCls);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            ctx.startActivity(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void navigateTo(Activity current, String targetTab) {
         try {
             if ("予定".equals(targetTab)) {

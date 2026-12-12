@@ -50,6 +50,8 @@ public class MinimalOptionsActivity extends Activity {
     private static final String PREFS = "minimal_opts";
     private static final String KEY_SLEEP_ENABLED = "sleep_enabled";
     private static final String KEY_NEWS_TAB_ENABLED = "news_tab_enabled";
+    private static final String KEY_BRIEF_HOME_ENABLED = "brief_home_enabled";
+    private static final String KEY_EINK_AUTO_MODE_ENABLED = "eink_auto_mode_enabled";
     private static final String KEY_QUICK_LAUNCHER_ENABLED = "quick_launcher_enabled";
     private static final String KEY_STICKY_MEMO_ENABLED = "sticky_memo_enabled";
     private static final String KEY_POWER_SAVE_ENABLED = "power_save_enabled";
@@ -69,6 +71,8 @@ public class MinimalOptionsActivity extends Activity {
     private TextView quickLauncherStateView;
     private TextView stickyMemoStateView;
     private TextView newsTabStateView;
+    private TextView briefHomeStateView;
+    private TextView einkAutoModeStateView;
     private TextView powerSaveStateView;
     private TextView obsidianFolderBadge;
     private TextView pinnedMemoSubView;
@@ -168,6 +172,31 @@ public class MinimalOptionsActivity extends Activity {
     public static void setNewsTabEnabled(Context context, boolean enabled) {
         SharedPreferences sp = prefs(context);
         if (sp != null) sp.edit().putBoolean(KEY_NEWS_TAB_ENABLED, enabled).apply();
+    }
+
+    public static boolean isBriefHomeEnabled(Context context) {
+        SharedPreferences sp = prefs(context);
+        boolean def = isMinimalPhoneDevice();
+        return sp != null ? sp.getBoolean(KEY_BRIEF_HOME_ENABLED, def) : def;
+    }
+
+    public static void setBriefHomeEnabled(Context context, boolean enabled) {
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putBoolean(KEY_BRIEF_HOME_ENABLED, enabled).apply();
+    }
+
+    public static boolean isEinkAutoModeEnabled(Context context) {
+        if (!isMinimalPhoneDevice()) return false;
+        SharedPreferences sp = prefs(context);
+        return sp != null ? sp.getBoolean(KEY_EINK_AUTO_MODE_ENABLED, true) : true;
+    }
+
+    public static void setEinkAutoModeEnabled(Context context, boolean enabled) {
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putBoolean(KEY_EINK_AUTO_MODE_ENABLED, enabled).apply();
+        if (!enabled && context != null) {
+            MinimalEinkHelper.setSlowModeNow(context);
+        }
     }
 
     public static boolean isPowerSaveEnabled(Context context) {
@@ -374,6 +403,32 @@ public class MinimalOptionsActivity extends Activity {
                 null,
                 () -> {
                     setNewsTabEnabled(this, !isNewsTabEnabled(this));
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 5b. Eink2 Morning Brief Home (Proposal C)
+        briefHomeStateView = new TextView(this);
+        root.addView(makeActionRow(
+                "朝刊ブリーフィング ホーム（Eink2 案C）",
+                "ホーム画面を「予定＋ニュース3件＋1行7日草グラフ＋最小ドック」に切り替え",
+                briefHomeStateView,
+                null,
+                () -> {
+                    setBriefHomeEnabled(this, !isBriefHomeEnabled(this));
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 5c. Minimal Phone E-Ink Auto Refresh Mode Optimization
+        einkAutoModeStateView = new TextView(this);
+        root.addView(makeActionRow(
+                "E-Ink 自動描画モード最適化（MP01）",
+                "入力・スクロール中だけ高速モード(3)に自動切替し、静止時は高画質(1)に戻します",
+                einkAutoModeStateView,
+                null,
+                () -> {
+                    setEinkAutoModeEnabled(this, !isEinkAutoModeEnabled(this));
                     refreshStates();
                 }));
         root.addView(makeRule(1, 0xFFDDDDDD));
@@ -636,6 +691,14 @@ public class MinimalOptionsActivity extends Activity {
         boolean newsOn = isNewsTabEnabled(this);
         newsTabStateView.setText(newsOn ? "入 (ON)" : "切 (OFF)");
         styleBadge(newsTabStateView, newsOn);
+
+        boolean briefOn = isBriefHomeEnabled(this);
+        briefHomeStateView.setText(briefOn ? "入 (ON)" : "切 (OFF)");
+        styleBadge(briefHomeStateView, briefOn);
+
+        boolean autoEinkOn = isEinkAutoModeEnabled(this);
+        einkAutoModeStateView.setText(autoEinkOn ? "入 (ON)" : "切 (OFF)");
+        styleBadge(einkAutoModeStateView, autoEinkOn);
 
         boolean psOn = isPowerSaveEnabled(this);
         powerSaveStateView.setText(psOn ? "入 (ON)" : "切 (OFF)");
