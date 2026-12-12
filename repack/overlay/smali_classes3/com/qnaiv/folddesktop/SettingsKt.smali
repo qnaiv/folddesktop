@@ -17455,8 +17455,6 @@
 
     move-object/from16 v56, v5
 
-    invoke-static/range {v52 .. v58}, Lcom/qnaiv/folddesktop/SettingsKt;->SettingsRow(Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
-
     .line 511
     nop
 
@@ -17629,8 +17627,6 @@
     const/16 v58, 0x4
 
     move-object/from16 v56, v5
-
-    invoke-static/range {v52 .. v58}, Lcom/qnaiv/folddesktop/SettingsKt;->SettingsRow(Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
 
     .line 526
     nop
@@ -17807,8 +17803,6 @@
     const/16 v58, 0x4
 
     move-object/from16 v56, v5
-
-    invoke-static/range {v52 .. v58}, Lcom/qnaiv/folddesktop/SettingsKt;->SettingsRow(Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
 
     .line 546
     nop

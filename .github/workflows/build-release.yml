@@ -97,6 +97,7 @@ jobs:
             "app/src/main/java/com/qnaiv/folddesktop/NewsActivity.java"
             "app/src/main/java/com/qnaiv/folddesktop/QuickLauncherActivity.java"
             "app/src/main/java/com/qnaiv/folddesktop/ScheduleActivity.java"
+            "app/src/main/java/com/qnaiv/folddesktop/UninstallHelper.java"
           )
           javac --release 11 -cp "$ANDROID_JAR" -d dream_cls $STUBS "${CUSTOM_SRCS[@]}"
           "$D8" --min-api 26 --lib "$ANDROID_JAR" --output dream_dex dream_cls/com/qnaiv/folddesktop/*.class

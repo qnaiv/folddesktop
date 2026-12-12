@@ -475,15 +475,6 @@
     .line 420
     invoke-virtual {p0}, Lcom/qnaiv/folddesktop/MainActivity;->hideStatusBar()V
 
-    .line 421
-    sget-object v0, Lcom/qnaiv/folddesktop/OverlayDockService;->Companion:Lcom/qnaiv/folddesktop/OverlayDockService$Companion;
-
-    move-object v1, p0
-
-    check-cast v1, Landroid/content/Context;
-
-    invoke-virtual {v0, v1}, Lcom/qnaiv/folddesktop/OverlayDockService$Companion;->startIfEnabled(Landroid/content/Context;)V
-
     .line 422
     sget-object v0, Lcom/qnaiv/folddesktop/FocusGuardService;->Companion:Lcom/qnaiv/folddesktop/FocusGuardService$Companion;
 
