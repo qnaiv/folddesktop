@@ -34,8 +34,9 @@ public class MinimalSleepService extends AccessibilityService {
             if (MinimalOptionsActivity.isSystemEinkOptEnabled(this)) {
                 info.eventTypes = AccessibilityEvent.TYPE_VIEW_SCROLLED
                         | AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+                        | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                         | AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
-                info.notificationTimeout = 80;
+                info.notificationTimeout = 40;
             } else {
                 info.eventTypes = 0;
                 info.notificationTimeout = 1000;

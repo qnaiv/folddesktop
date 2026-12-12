@@ -94,29 +94,34 @@ public final class MinimalEinkHelper {
             return;
         }
         int type = event.getEventType();
+        CharSequence pkgCs = event.getPackageName();
+        String pkg = pkgCs != null ? pkgCs.toString() : "";
+        if ("com.android.systemui".equals(pkg)) {
+            return;
+        }
         if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED
-                || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+                || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+                || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             lastContext = context.getApplicationContext();
             HANDLER.removeCallbacks(RESTORE_SLOW_RUNNABLE);
             HANDLER.removeCallbacks(AUTO_CLEAR_RUNNABLE);
             if (currentAppMode != MODE_ULTRA_FAST) {
                 setModeInternal(lastContext, MODE_ULTRA_FAST);
             }
-            HANDLER.postDelayed(RESTORE_SLOW_RUNNABLE, 420L);
+            HANDLER.postDelayed(RESTORE_SLOW_RUNNABLE, 450L);
 
-            long now = SystemClock.uptimeMillis();
-            if (now - lastScrollCountAt >= 250L) {
-                lastScrollCountAt = now;
-                scrollPulseCount++;
-            }
-            if (scrollPulseCount >= 8) {
-                HANDLER.postDelayed(AUTO_CLEAR_RUNNABLE, 1300L);
+            if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                long now = SystemClock.uptimeMillis();
+                if (now - lastScrollCountAt >= 300L) {
+                    lastScrollCountAt = now;
+                    scrollPulseCount++;
+                }
+                if (scrollPulseCount >= 10) {
+                    HANDLER.postDelayed(AUTO_CLEAR_RUNNABLE, 1400L);
+                }
             }
         } else if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            CharSequence pkgCs = event.getPackageName();
-            if (pkgCs == null) return;
-            String pkg = pkgCs.toString();
-            if ("com.android.systemui".equals(pkg)) return;
+            if (pkg.isEmpty()) return;
             if (!pkg.equals(lastFgPackage)) {
                 lastFgPackage = pkg;
                 scrollPulseCount = 0;
