@@ -68,6 +68,35 @@ public final class Eink2BriefHomeHelper {
 
     private Eink2BriefHomeHelper() {}
 
+    public static void startGroup(Object composerObj, int key) {
+        ((androidx.compose.runtime.Composer) composerObj).startReplaceGroup(key);
+    }
+
+    public static void endGroup(Object composerObj) {
+        ((androidx.compose.runtime.Composer) composerObj).endReplaceGroup();
+    }
+
+    public static void renderBriefHome(Object lambdaObj, Object columnScopeObj, Object composerObj) {
+        androidx.compose.runtime.Composer composer = (androidx.compose.runtime.Composer) composerObj;
+        composer.startReplaceGroup(0x3a91e123);
+        androidx.compose.ui.Modifier mod = androidx.compose.foundation.layout.ColumnScope.weight$default(
+                (androidx.compose.foundation.layout.ColumnScope) columnScopeObj,
+                androidx.compose.ui.Modifier.Companion,
+                1.0f,
+                false,
+                2,
+                null);
+        mod = androidx.compose.foundation.layout.SizeKt.fillMaxWidth$default(mod, 0.0f, 1, null);
+        androidx.compose.ui.viewinterop.AndroidView_androidKt.AndroidView(
+                createFactoryFromLambda(lambdaObj),
+                mod,
+                null,
+                composer,
+                0,
+                4);
+        composer.endReplaceGroup();
+    }
+
     public static boolean isEnabled(Object lambdaObj) {
         try {
             if (lambdaObj != null) {
