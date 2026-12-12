@@ -3,8 +3,11 @@ package com.qnaiv.folddesktop;
 import android.content.Context;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import java.lang.reflect.Method;
 
@@ -20,9 +23,15 @@ public final class MinimalEinkHelper {
     public static final int MODE_ULTRA_FAST = 3;
     public static final int MODE_FULL_REFRESH = 5;
 
+    private static final String MINIMAL_REFRESH_DESCRIPTOR =
+            "com.minimalcompany.minimalrefreshservice.IMinimalRefreshService";
+    private static final int TRANSACTION_SET_REFRESH_MODE = 1;
+
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
+    private static volatile IBinder minimalRefreshBinder;
     private static volatile Method setRefreshModeMethod;
     private static volatile boolean methodChecked;
+    private static volatile boolean loggedFailure;
     private static volatile int currentAppMode = MODE_SLOW_CLEAR;
     private static volatile Context lastContext;
     private static volatile String lastFgPackage = "";
@@ -133,7 +142,54 @@ public final class MinimalEinkHelper {
         }
     }
 
+    private static IBinder getMinimalRefreshBinder() {
+        IBinder b = minimalRefreshBinder;
+        if (b != null && b.isBinderAlive()) {
+            return b;
+        }
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            Method m = sm.getMethod("getService", String.class);
+            Object res = m.invoke(null, "minimal_refresh");
+            if (res instanceof IBinder) {
+                b = (IBinder) res;
+                minimalRefreshBinder = b;
+                return b;
+            }
+        } catch (Throwable t) {
+            if (!loggedFailure) {
+                loggedFailure = true;
+                Log.w("MinimalEink", "getService(minimal_refresh) failed", t);
+            }
+        }
+        return null;
+    }
+
     private static void setModeInternal(Context ctx, int mode) {
+        IBinder binder = getMinimalRefreshBinder();
+        if (binder != null) {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(MINIMAL_REFRESH_DESCRIPTOR);
+                data.writeInt(mode);
+                binder.transact(TRANSACTION_SET_REFRESH_MODE, data, reply, 0);
+                reply.readException();
+                if (mode != MODE_FULL_REFRESH) {
+                    currentAppMode = mode;
+                }
+                return;
+            } catch (Throwable t) {
+                minimalRefreshBinder = null;
+                if (!loggedFailure) {
+                    loggedFailure = true;
+                    Log.w("MinimalEink", "minimal_refresh transact failed for mode=" + mode, t);
+                }
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
         try {
             DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
             if (dm == null) return;
