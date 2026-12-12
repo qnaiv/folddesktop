@@ -4,6 +4,8 @@ import android.content.Context;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityEvent;
 import java.lang.reflect.Method;
 
 /**
@@ -23,11 +25,23 @@ public final class MinimalEinkHelper {
     private static volatile boolean methodChecked;
     private static volatile int currentAppMode = MODE_SLOW_CLEAR;
     private static volatile Context lastContext;
+    private static volatile String lastFgPackage = "";
+    private static int scrollPulseCount = 0;
+    private static long lastScrollCountAt = 0L;
 
     private static final Runnable RESTORE_SLOW_RUNNABLE = () -> {
         Context ctx = lastContext;
         if (ctx != null) {
             setModeInternal(ctx, MODE_SLOW_CLEAR);
+        }
+    };
+
+    private static final Runnable AUTO_CLEAR_RUNNABLE = () -> {
+        Context ctx = lastContext;
+        if (ctx != null && scrollPulseCount >= 8 && MinimalOptionsActivity.isSystemEinkOptEnabled(ctx)) {
+            scrollPulseCount = 0;
+            setModeInternal(ctx, MODE_FULL_REFRESH);
+            currentAppMode = MODE_SLOW_CLEAR;
         }
     };
 
@@ -73,6 +87,45 @@ public final class MinimalEinkHelper {
         }
         setModeInternal(context.getApplicationContext(), MODE_FULL_REFRESH);
         currentAppMode = MODE_SLOW_CLEAR;
+    }
+
+    public static void onSystemAccessibilityEvent(Context context, AccessibilityEvent event) {
+        if (context == null || event == null || !MinimalOptionsActivity.isSystemEinkOptEnabled(context)) {
+            return;
+        }
+        int type = event.getEventType();
+        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED
+                || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+            lastContext = context.getApplicationContext();
+            HANDLER.removeCallbacks(RESTORE_SLOW_RUNNABLE);
+            HANDLER.removeCallbacks(AUTO_CLEAR_RUNNABLE);
+            if (currentAppMode != MODE_ULTRA_FAST) {
+                setModeInternal(lastContext, MODE_ULTRA_FAST);
+            }
+            HANDLER.postDelayed(RESTORE_SLOW_RUNNABLE, 420L);
+
+            long now = SystemClock.uptimeMillis();
+            if (now - lastScrollCountAt >= 250L) {
+                lastScrollCountAt = now;
+                scrollPulseCount++;
+            }
+            if (scrollPulseCount >= 8) {
+                HANDLER.postDelayed(AUTO_CLEAR_RUNNABLE, 1300L);
+            }
+        } else if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            CharSequence pkgCs = event.getPackageName();
+            if (pkgCs == null) return;
+            String pkg = pkgCs.toString();
+            if ("com.android.systemui".equals(pkg)) return;
+            if (!pkg.equals(lastFgPackage)) {
+                lastFgPackage = pkg;
+                scrollPulseCount = 0;
+                HANDLER.removeCallbacks(AUTO_CLEAR_RUNNABLE);
+                lastContext = context.getApplicationContext();
+                HANDLER.removeCallbacks(RESTORE_SLOW_RUNNABLE);
+                HANDLER.postDelayed(RESTORE_SLOW_RUNNABLE, 350L);
+            }
+        }
     }
 
     private static void setModeInternal(Context ctx, int mode) {

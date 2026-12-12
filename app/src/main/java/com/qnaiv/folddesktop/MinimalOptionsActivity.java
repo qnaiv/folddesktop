@@ -52,6 +52,7 @@ public class MinimalOptionsActivity extends Activity {
     private static final String KEY_NEWS_TAB_ENABLED = "news_tab_enabled";
     private static final String KEY_BRIEF_HOME_ENABLED = "brief_home_enabled";
     private static final String KEY_EINK_AUTO_MODE_ENABLED = "eink_auto_mode_enabled";
+    private static final String KEY_SYSTEM_EINK_OPT_ENABLED = "system_eink_opt_enabled";
     private static final String KEY_QUICK_LAUNCHER_ENABLED = "quick_launcher_enabled";
     private static final String KEY_STICKY_MEMO_ENABLED = "sticky_memo_enabled";
     private static final String KEY_POWER_SAVE_ENABLED = "power_save_enabled";
@@ -73,6 +74,7 @@ public class MinimalOptionsActivity extends Activity {
     private TextView newsTabStateView;
     private TextView briefHomeStateView;
     private TextView einkAutoModeStateView;
+    private TextView systemEinkOptStateView;
     private TextView powerSaveStateView;
     private TextView obsidianFolderBadge;
     private TextView pinnedMemoSubView;
@@ -194,6 +196,21 @@ public class MinimalOptionsActivity extends Activity {
     public static void setEinkAutoModeEnabled(Context context, boolean enabled) {
         SharedPreferences sp = prefs(context);
         if (sp != null) sp.edit().putBoolean(KEY_EINK_AUTO_MODE_ENABLED, enabled).apply();
+        if (!enabled && context != null) {
+            MinimalEinkHelper.setSlowModeNow(context);
+        }
+    }
+
+    public static boolean isSystemEinkOptEnabled(Context context) {
+        if (!isMinimalPhoneDevice()) return false;
+        SharedPreferences sp = prefs(context);
+        return sp != null ? sp.getBoolean(KEY_SYSTEM_EINK_OPT_ENABLED, true) : true;
+    }
+
+    public static void setSystemEinkOptEnabled(Context context, boolean enabled) {
+        SharedPreferences sp = prefs(context);
+        if (sp != null) sp.edit().putBoolean(KEY_SYSTEM_EINK_OPT_ENABLED, enabled).apply();
+        MinimalSleepService.refreshConfig();
         if (!enabled && context != null) {
             MinimalEinkHelper.setSlowModeNow(context);
         }
@@ -429,6 +446,19 @@ public class MinimalOptionsActivity extends Activity {
                 null,
                 () -> {
                     setEinkAutoModeEnabled(this, !isEinkAutoModeEnabled(this));
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 5c. System-wide E-Ink Auto Optimize & Anti-Fade (MP01)
+        systemEinkOptStateView = new TextView(this);
+        root.addView(makeActionRow(
+                "他アプリ含むE-Ink最適化・薄れ自動回復",
+                "スクロール/打鍵中だけ高速(3)→停止0.4秒で高精細(1)復帰＋連続スクロール後の静止時に自動フルリフレッシュ（標準HybridはOFF推奨）",
+                systemEinkOptStateView,
+                null,
+                () -> {
+                    setSystemEinkOptEnabled(this, !isSystemEinkOptEnabled(this));
                     refreshStates();
                 }));
         root.addView(makeRule(1, 0xFFDDDDDD));
@@ -699,6 +729,10 @@ public class MinimalOptionsActivity extends Activity {
         boolean autoEinkOn = isEinkAutoModeEnabled(this);
         einkAutoModeStateView.setText(autoEinkOn ? "入 (ON)" : "切 (OFF)");
         styleBadge(einkAutoModeStateView, autoEinkOn);
+
+        boolean sysEinkOn = isSystemEinkOptEnabled(this);
+        systemEinkOptStateView.setText(sysEinkOn ? "入 (ON)" : "切 (OFF)");
+        styleBadge(systemEinkOptStateView, sysEinkOn);
 
         boolean psOn = isPowerSaveEnabled(this);
         powerSaveStateView.setText(psOn ? "入 (ON)" : "切 (OFF)");

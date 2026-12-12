@@ -1,6 +1,7 @@
 package com.qnaiv.folddesktop;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -8,10 +9,10 @@ import android.provider.Settings;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
- * Zero-overhead AccessibilityService (subscribes to NO events, never reads window content)
- * used solely so MinimalDreamService can invoke GLOBAL_ACTION_LOCK_SCREEN -> PowerManager.goToSleep()
- * 1.5s after drawing the E-Ink sleep frame—matching Minimal Phone's stock MyDreamService (uid 1000)
- * while preserving fingerprint unlock and dropping display/SoC power to 0 mW (mWakefulness=Asleep).
+ * AccessibilityService used for:
+ * 1. MinimalDreamService -> GLOBAL_ACTION_LOCK_SCREEN -> PowerManager.goToSleep()
+ * 2. Optional system-wide E-Ink waveform optimization (scroll/typing fast mode + crisp restore + anti-fade refresh)
+ * Never reads window content (canRetrieveWindowContent="false").
  */
 public class MinimalSleepService extends AccessibilityService {
 
@@ -21,11 +22,43 @@ public class MinimalSleepService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        applyServiceConfig();
+    }
+
+    private void applyServiceConfig() {
+        try {
+            AccessibilityServiceInfo info = getServiceInfo();
+            if (info == null) {
+                info = new AccessibilityServiceInfo();
+            }
+            if (MinimalOptionsActivity.isSystemEinkOptEnabled(this)) {
+                info.eventTypes = AccessibilityEvent.TYPE_VIEW_SCROLLED
+                        | AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+                        | AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+                info.notificationTimeout = 80;
+            } else {
+                info.eventTypes = 0;
+                info.notificationTimeout = 1000;
+            }
+            info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
+            setServiceInfo(info);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void refreshConfig() {
+        MinimalSleepService svc = instance;
+        if (svc != null) {
+            svc.applyServiceConfig();
+        }
     }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // Intentionally empty: accessibilityEventTypes="" subscribes to zero events.
+        if (event == null) {
+            return;
+        }
+        MinimalEinkHelper.onSystemAccessibilityEvent(this, event);
     }
 
     @Override
