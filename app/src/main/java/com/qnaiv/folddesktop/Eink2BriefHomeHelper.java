@@ -329,12 +329,16 @@ public final class Eink2BriefHomeHelper {
             final List<?> quickEntries,
             final List<String> recentPkgs) {
 
+        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(ctx);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
         LinearLayout dock = new LinearLayout(ctx);
         dock.setOrientation(LinearLayout.HORIZONTAL);
-        dock.setGravity(Gravity.CENTER);
+        dock.setGravity(Gravity.CENTER_VERTICAL);
         dock.setPadding(dp(ctx, 6), dp(ctx, 7), dp(ctx, 6), dp(ctx, 7));
 
-        List<DockApp> apps = extractDockApps(ctx, quickEntries, recentPkgs, 5);
+        List<DockApp> apps = extractDockApps(ctx, quickEntries, recentPkgs, 30);
         if (apps.isEmpty()) {
             View empty = new View(ctx);
             empty.setVisibility(View.GONE);
@@ -391,10 +395,14 @@ public final class Eink2BriefHomeHelper {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             dock.addView(item, new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                    dp(ctx, 64), LinearLayout.LayoutParams.WRAP_CONTENT));
         }
 
-        return wrapInShadowBox(ctx, dock);
+        hsv.addView(dock, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+
+        return wrapInShadowBox(ctx, hsv);
     }
 
     private static View wrapInShadowBox(final Context ctx, View inner) {
