@@ -68,6 +68,44 @@ public final class Eink2BriefHomeHelper {
 
     private Eink2BriefHomeHelper() {}
 
+    public static boolean isEnabled(Object lambdaObj) {
+        try {
+            if (lambdaObj != null) {
+                java.lang.reflect.Field f = lambdaObj.getClass().getDeclaredField("$context");
+                f.setAccessible(true);
+                Object ctxObj = f.get(lambdaObj);
+                if (ctxObj instanceof Context) {
+                    return MinimalOptionsActivity.isBriefHomeEnabled((Context) ctxObj);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return MinimalOptionsActivity.isBriefHomeEnabled(null);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static Function1<Context, View> createFactoryFromLambda(Object lambdaObj) {
+        Object homeData = null;
+        List<?> quickEntries = null;
+        List<String> recentPkgs = null;
+        try {
+            if (lambdaObj != null) {
+                Class<?> cls = lambdaObj.getClass();
+                java.lang.reflect.Field fd = cls.getDeclaredField("$d");
+                fd.setAccessible(true);
+                homeData = fd.get(lambdaObj);
+                java.lang.reflect.Field fq = cls.getDeclaredField("$quickEntries");
+                fq.setAccessible(true);
+                quickEntries = (List<?>) fq.get(lambdaObj);
+                java.lang.reflect.Field fr = cls.getDeclaredField("$recentPkgs");
+                fr.setAccessible(true);
+                recentPkgs = (List<String>) fr.get(lambdaObj);
+            }
+        } catch (Throwable ignored) {
+        }
+        return createFactory(homeData, quickEntries, recentPkgs);
+    }
+
     public static Function1<Context, View> createFactory(
             final Object homeData,
             final List<?> quickEntries,
