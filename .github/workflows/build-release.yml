@@ -1,0 +1,139 @@
+name: Build and Release FoldDesktop APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name (e.g. 0.3.43)'
+        required: true
+        default: '0.3.43'
+        type: string
+      version_code:
+        description: 'Version code (integer, e.g. 168)'
+        required: true
+        default: '168'
+        type: string
+      publish_release:
+        description: 'Publish GitHub Release'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK (platform 35 & build-tools 35.0.0)
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 35 platform & build-tools
+        run: |
+          yes | sdkmanager "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+      - name: Resolve version metadata
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VNAME="${{ inputs.version_name }}"
+            VCODE="${{ inputs.version_code }}"
+          else
+            TAG="${GITHUB_REF_NAME#v}"
+            VNAME="$TAG"
+            PATCH=$(echo "$TAG" | awk -F. '{print $NF}')
+            VCODE=$((125 + PATCH))
+          fi
+          echo "version_name=$VNAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VNAME" >> "$GITHUB_OUTPUT"
+
+      - name: Download apktool and base APK (v0.3.39)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download v3.0.3 -R iBotPeaches/Apktool -p 'apktool_*.jar' -O apktool.jar
+          gh release download v0.3.39 -R "${{ github.repository }}" -p '*.apk' -O base.apk
+
+      - name: Decode base APK and apply repack overlay
+        run: |
+          java -jar apktool.jar d -f base.apk -o apktool_out
+          cp -rf repack/overlay/. apktool_out/
+          python3 -c "
+          import re
+          p = 'apktool_out/apktool.yml'
+          s = open(p).read()
+          s = re.sub(r'versionCode:\s*\d+', 'versionCode: ${{ steps.ver.outputs.version_code }}', s)
+          s = re.sub(r'versionName:\s*[^\r\n]+', 'versionName: ${{ steps.ver.outputs.version_name }}', s)
+          open(p, 'w').write(s)
+          "
+
+      - name: Compile custom Java sources and build classes5.dex
+        run: |
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          D8="$ANDROID_HOME/build-tools/35.0.0/d8"
+          mkdir -p dream_cls dream_dex
+          STUBS=$(find repack/stub_src -name '*.java')
+          CUSTOM_SRCS=(
+            "app/src/main/java/com/qnaiv/folddesktop/Eink2BriefHomeHelper.java"
+            "app/src/main/java/com/qnaiv/folddesktop/Eink2NavHelper.java"
+            "app/src/main/java/com/qnaiv/folddesktop/MinimalDreamService.java"
+            "app/src/main/java/com/qnaiv/folddesktop/MinimalEinkHelper.java"
+            "app/src/main/java/com/qnaiv/folddesktop/MinimalOptionsActivity.java"
+            "app/src/main/java/com/qnaiv/folddesktop/MinimalSleepService.java"
+            "app/src/main/java/com/qnaiv/folddesktop/NewsActivity.java"
+            "app/src/main/java/com/qnaiv/folddesktop/QuickLauncherActivity.java"
+            "app/src/main/java/com/qnaiv/folddesktop/ScheduleActivity.java"
+          )
+          javac --release 11 -cp "$ANDROID_JAR" -d dream_cls $STUBS "${CUSTOM_SRCS[@]}"
+          "$D8" --min-api 26 --lib "$ANDROID_JAR" --output dream_dex dream_cls/com/qnaiv/folddesktop/*.class
+          mv dream_dex/classes.dex dream_dex/classes5.dex
+
+      - name: Build, inject classes5.dex, align, and sign APK
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          APK_OUT="FoldDesktop-${{ steps.ver.outputs.version_name }}-debug.apk"
+          java -jar apktool.jar b -f apktool_out -o unsigned.apk
+          jar uf unsigned.apk -C dream_dex classes5.dex
+          "$BT/zipalign" -f -p 4 unsigned.apk aligned.apk
+          echo "$DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android --out "$APK_OUT" aligned.apk
+          "$BT/apksigner" verify --print-certs "$APK_OUT"
+          printf '{"versionCode":%s,"versionName":"%s"}\n' "${{ steps.ver.outputs.version_code }}" "${{ steps.ver.outputs.version_name }}" > version.json
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: folddesktop-apk
+          path: |
+            FoldDesktop-${{ steps.ver.outputs.version_name }}-debug.apk
+            version.json
+
+      - name: Create or update GitHub Release
+        if: github.event_name == 'push' || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          APK_OUT="FoldDesktop-${{ steps.ver.outputs.version_name }}-debug.apk"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_OUT" version.json -R "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" "$APK_OUT" version.json -R "${{ github.repository }}" --title "$TAG" --notes "Built via GitHub Actions ($TAG, versionCode ${{ steps.ver.outputs.version_code }})"
+          fi
