@@ -65,8 +65,87 @@ public final class Eink2BriefHomeHelper {
     private static final ExecutorService NEWS_EXEC = Executors.newSingleThreadExecutor();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static volatile boolean fetchingNews = false;
+    private static volatile Context sAppCtx = null;
 
     private Eink2BriefHomeHelper() {}
+
+    public static kotlin.jvm.functions.Function0<kotlin.Unit> createOpenAlarmAction() {
+        return new kotlin.jvm.functions.Function0<kotlin.Unit>() {
+            @Override
+            public kotlin.Unit invoke() {
+                openAlarmApp(resolveAppContext());
+                return kotlin.Unit.INSTANCE;
+            }
+        };
+    }
+
+    private static Context resolveAppContext() {
+        if (sAppCtx != null) return sAppCtx;
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object app = at.getMethod("currentApplication").invoke(null);
+            if (app instanceof Context) {
+                sAppCtx = (Context) app;
+                return sAppCtx;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    public static void openAlarmApp(Context ctx) {
+        if (ctx == null) return;
+        try {
+            Intent i = new Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Intent i = new Intent(android.provider.AlarmClock.ACTION_SET_ALARM);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return;
+        } catch (Throwable ignored) {
+        }
+        String[] pkgs = new String[]{"com.google.android.deskclock", "com.android.deskclock"};
+        for (String pkg : pkgs) {
+            try {
+                Intent i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+                if (i != null) {
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(i);
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    public static void openCalendarApp(Context ctx) {
+        if (ctx == null) return;
+        try {
+            android.net.Uri uri = android.provider.CalendarContract.CONTENT_URI
+                    .buildUpon()
+                    .appendPath("time")
+                    .appendPath(String.valueOf(System.currentTimeMillis()))
+                    .build();
+            Intent i = new Intent(Intent.ACTION_VIEW, uri);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Intent i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return;
+        } catch (Throwable ignored) {
+        }
+        Eink2NavHelper.navigateToActivity(ctx, ScheduleActivity.class);
+    }
 
     public static void startGroup(Object composerObj, int key) {
         ((androidx.compose.runtime.Composer) composerObj).startReplaceGroup(key);
@@ -104,6 +183,7 @@ public final class Eink2BriefHomeHelper {
                 f.setAccessible(true);
                 Object ctxObj = f.get(lambdaObj);
                 if (ctxObj instanceof Context) {
+                    sAppCtx = ((Context) ctxObj).getApplicationContext();
                     return MinimalOptionsActivity.isBriefHomeEnabled((Context) ctxObj);
                 }
             }
@@ -268,12 +348,20 @@ public final class Eink2BriefHomeHelper {
         String dateStr = new SimpleDateFormat("M/d(E)", Locale.JAPANESE).format(new Date());
         String weatherStr = readWeatherSummary(ctx);
 
-        TextView leftTv = new TextView(ctx);
-        leftTv.setText(weatherStr.isEmpty() ? dateStr : (dateStr + "  " + weatherStr));
-        Eink2NavHelper.applyE2Text(leftTv, ctx, 13.5f, Eink2NavHelper.COLOR_INK, 0.5f);
-        leftTv.setSingleLine(true);
-        leftTv.setEllipsize(TextUtils.TruncateAt.END);
-        content.addView(leftTv, new LinearLayout.LayoutParams(
+        TextView dateTv = new TextView(ctx);
+        dateTv.setText(dateStr);
+        Eink2NavHelper.applyE2Text(dateTv, ctx, 13.5f, Eink2NavHelper.COLOR_INK, 0.5f);
+        dateTv.setSingleLine(true);
+        dateTv.setPadding(0, dp(ctx, 2), dp(ctx, 6), dp(ctx, 2));
+        dateTv.setOnClickListener(v -> openCalendarApp(ctx));
+        content.addView(dateTv);
+
+        TextView weatherTv = new TextView(ctx);
+        weatherTv.setText(weatherStr);
+        Eink2NavHelper.applyE2Text(weatherTv, ctx, 13.5f, Eink2NavHelper.COLOR_INK, 0.5f);
+        weatherTv.setSingleLine(true);
+        weatherTv.setEllipsize(TextUtils.TruncateAt.END);
+        content.addView(weatherTv, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         String memo = MinimalOptionsActivity.getPinnedMemo(ctx);
