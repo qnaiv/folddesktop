@@ -202,9 +202,7 @@ public class MinimalOptionsActivity extends Activity {
     }
 
     public static boolean isSystemEinkOptEnabled(Context context) {
-        if (!isMinimalPhoneDevice()) return false;
-        SharedPreferences sp = prefs(context);
-        return sp != null ? sp.getBoolean(KEY_SYSTEM_EINK_OPT_ENABLED, true) : true;
+        return false;
     }
 
     public static void setSystemEinkOptEnabled(Context context, boolean enabled) {

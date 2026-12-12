@@ -9,10 +9,9 @@ import android.provider.Settings;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
- * AccessibilityService used for:
- * 1. MinimalDreamService -> GLOBAL_ACTION_LOCK_SCREEN -> PowerManager.goToSleep()
- * 2. Optional system-wide E-Ink waveform optimization (scroll/typing fast mode + crisp restore + anti-fade refresh)
- * Never reads window content (canRetrieveWindowContent="false").
+ * Zero-overhead AccessibilityService (subscribes to NO events, never reads window content)
+ * used solely so MinimalDreamService can invoke GLOBAL_ACTION_LOCK_SCREEN -> PowerManager.goToSleep()
+ * 1.5s after drawing the E-Ink sleep frame.
  */
 public class MinimalSleepService extends AccessibilityService {
 
@@ -31,16 +30,8 @@ public class MinimalSleepService extends AccessibilityService {
             if (info == null) {
                 info = new AccessibilityServiceInfo();
             }
-            if (MinimalOptionsActivity.isSystemEinkOptEnabled(this)) {
-                info.eventTypes = AccessibilityEvent.TYPE_VIEW_SCROLLED
-                        | AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
-                        | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-                        | AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
-                info.notificationTimeout = 40;
-            } else {
-                info.eventTypes = 0;
-                info.notificationTimeout = 1000;
-            }
+            info.eventTypes = 0;
+            info.notificationTimeout = 1000;
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
             setServiceInfo(info);
         } catch (Throwable ignored) {
@@ -56,10 +47,6 @@ public class MinimalSleepService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null) {
-            return;
-        }
-        MinimalEinkHelper.onSystemAccessibilityEvent(this, event);
     }
 
     @Override
