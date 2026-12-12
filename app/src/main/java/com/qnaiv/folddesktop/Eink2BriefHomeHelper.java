@@ -313,7 +313,7 @@ public final class Eink2BriefHomeHelper {
         WeekGrassView grass = new WeekGrassView(ctx, stats.todayStr, stats.focusLevels, stats.habitStages);
         grass.setOnClickListener(v -> openPomodoroScreen(-1));
         LinearLayout.LayoutParams grassLp = new LinearLayout.LayoutParams(
-                0, dp(ctx, 16), 1f);
+                0, dp(ctx, 30), 1f);
         row.addView(grass, grassLp);
 
         row.addView(spaceH(ctx, 6));
@@ -336,19 +336,9 @@ public final class Eink2BriefHomeHelper {
 
         List<DockApp> apps = extractDockApps(ctx, quickEntries, recentPkgs, 5);
         if (apps.isEmpty()) {
-            TextView hint = new TextView(ctx);
-            hint.setText("文字キーを押してアプリを起動 / .メモ");
-            Eink2NavHelper.applyE2Text(hint, ctx, 12f, Eink2NavHelper.COLOR_INK, 0.5f);
-            hint.setOnClickListener(v -> {
-                try {
-                    Intent i = new Intent(ctx, QuickLauncherActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    ctx.startActivity(i);
-                } catch (Throwable ignored) {
-                }
-            });
-            dock.addView(hint);
-            return wrapInShadowBox(ctx, dock);
+            View empty = new View(ctx);
+            empty.setVisibility(View.GONE);
+            return empty;
         }
 
         ColorMatrix cm = new ColorMatrix();
@@ -665,7 +655,69 @@ public final class Eink2BriefHomeHelper {
                 }
             }
         }
+        android.content.pm.PackageManager pm = ctx.getPackageManager();
+        SharedPreferences launcherSp = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE);
+        if (out.size() < max) {
+            addPkgsCsvToDock(pm, launcherSp.getString("pinned", ""), out, seen, max);
+        }
+        if (out.size() < max && recentPkgs != null) {
+            for (String pkg : recentPkgs) {
+                if (out.size() >= max) break;
+                addPkgToDock(pm, pkg, out, seen);
+            }
+        }
+        if (out.size() < max) {
+            addPkgsCsvToDock(pm, launcherSp.getString("desktop", ""), out, seen, max);
+        }
         return out;
+    }
+
+    private static void addPkgsCsvToDock(
+            android.content.pm.PackageManager pm,
+            String csv,
+            List<DockApp> out,
+            Set<String> seen,
+            int max) {
+        if (csv == null || csv.isEmpty()) return;
+        String[] parts = csv.split(",");
+        for (String raw : parts) {
+            if (out.size() >= max) break;
+            if (raw != null) {
+                addPkgToDock(pm, raw.trim(), out, seen);
+            }
+        }
+    }
+
+    private static void addPkgToDock(
+            android.content.pm.PackageManager pm,
+            String pkg,
+            List<DockApp> out,
+            Set<String> seen) {
+        if (pkg == null || pkg.isEmpty() || !seen.add(pkg)) return;
+        try {
+            if (pm.getLaunchIntentForPackage(pkg) == null) return;
+            android.content.pm.ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            String label = String.valueOf(pm.getApplicationLabel(ai));
+            android.graphics.drawable.Drawable dr = pm.getApplicationIcon(ai);
+            Bitmap bmp = drawableToBitmap(dr);
+            out.add(new DockApp(null, pkg, label, bmp));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Bitmap drawableToBitmap(android.graphics.drawable.Drawable dr) {
+        if (dr == null) return null;
+        if (dr instanceof android.graphics.drawable.BitmapDrawable) {
+            Bitmap b = ((android.graphics.drawable.BitmapDrawable) dr).getBitmap();
+            if (b != null) return b;
+        }
+        int w = Math.max(48, dr.getIntrinsicWidth());
+        int h = Math.max(48, dr.getIntrinsicHeight());
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        dr.setBounds(0, 0, w, h);
+        dr.draw(c);
+        return bmp;
     }
 
     private static void launchDockApp(Context ctx, DockApp app, List<String> recentPkgs) {
@@ -847,15 +899,14 @@ public final class Eink2BriefHomeHelper {
         @Override
         protected void onDraw(Canvas canvas) {
             float d = getResources().getDisplayMetrics().density;
-            float gap = 2.5f * d;
+            float gap = 3.5f * d;
             int w = getWidth();
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
 
             float cell = Math.min(h, (w - gap * (COLS - 1)) / COLS);
             if (cell <= 2f) return;
-            float totalW = cell * COLS + gap * (COLS - 1);
-            float startX = (w - totalW) / 2f;
+            float startX = 0f;
             float startY = (h - cell) / 2f;
 
             Calendar cal = Calendar.getInstance();
