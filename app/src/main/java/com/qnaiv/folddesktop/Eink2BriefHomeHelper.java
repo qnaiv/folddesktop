@@ -52,7 +52,7 @@ import java.util.concurrent.Executors;
  * - Top bar: Date + Weather + Sticky NOTE chip
  * - Center E2Window ("TODAY'S BRIEF"): Today's Events (up to 2) + Top News headlines (3)
  * - 1-Row Focus & Habit Status Bar: Today's Pomo/Habit counts + 7-day Grass Graph + [▶ 開始]
- * - Minimal Dock: up to 5 pinned/recent apps
+ * - Minimal Dock: apps registered as "よく使うアプリ" (long-press opens the same app menu as other themes)
  */
 public final class Eink2BriefHomeHelper {
 
@@ -166,13 +166,16 @@ public final class Eink2BriefHomeHelper {
                 2,
                 null);
         mod = androidx.compose.foundation.layout.SizeKt.fillMaxWidth$default(mod, 0.0f, 1, null);
+        BriefArgs args = extractArgs(lambdaObj);
+        // factory は最初の1回しか走らないので、よく使うアプリの登録・解除やアプリ一覧の読み込み完了は
+        // update（再コンポーズのたびに呼ばれる）でドックへ反映する。
         androidx.compose.ui.viewinterop.AndroidView_androidKt.AndroidView(
-                createFactoryFromLambda(lambdaObj),
+                createFactory(args),
                 mod,
-                null,
+                createUpdate(args),
                 composer,
                 0,
-                4);
+                0);
         composer.endReplaceGroup();
     }
 
@@ -192,39 +195,76 @@ public final class Eink2BriefHomeHelper {
         return MinimalOptionsActivity.isBriefHomeEnabled(null);
     }
 
-    @SuppressWarnings("unchecked")
     public static Function1<Context, View> createFactoryFromLambda(Object lambdaObj) {
-        Object homeData = null;
-        List<?> quickEntries = null;
-        List<String> recentPkgs = null;
-        try {
-            if (lambdaObj != null) {
-                Class<?> cls = lambdaObj.getClass();
-                java.lang.reflect.Field fd = cls.getDeclaredField("$d");
-                fd.setAccessible(true);
-                homeData = fd.get(lambdaObj);
-                java.lang.reflect.Field fq = cls.getDeclaredField("$quickEntries");
-                fq.setAccessible(true);
-                quickEntries = (List<?>) fq.get(lambdaObj);
-                java.lang.reflect.Field fr = cls.getDeclaredField("$recentPkgs");
-                fr.setAccessible(true);
-                recentPkgs = (List<String>) fr.get(lambdaObj);
-            }
-        } catch (Throwable ignored) {
-        }
-        return createFactory(homeData, quickEntries, recentPkgs);
+        return createFactory(extractArgs(lambdaObj));
     }
 
     public static Function1<Context, View> createFactory(
             final Object homeData,
             final List<?> quickEntries,
             final List<String> recentPkgs) {
+        BriefArgs args = new BriefArgs();
+        args.homeData = homeData;
+        args.quickEntries = quickEntries;
+        args.recentPkgs = recentPkgs;
+        return createFactory(args);
+    }
+
+    private static Function1<Context, View> createFactory(final BriefArgs args) {
         return new Function1<Context, View>() {
             @Override
             public View invoke(Context ctx) {
-                return buildBriefHomeView(ctx, homeData, quickEntries, recentPkgs);
+                return buildBriefHomeView(ctx, args);
             }
         };
+    }
+
+    private static Function1<View, kotlin.Unit> createUpdate(final BriefArgs args) {
+        return new Function1<View, kotlin.Unit>() {
+            @Override
+            public kotlin.Unit invoke(View view) {
+                try {
+                    if (view != null && view.getTag() instanceof DockState) {
+                        refreshDock(view.getContext(), (DockState) view.getTag(), args);
+                    }
+                } catch (Throwable ignored) {
+                }
+                return kotlin.Unit.INSTANCE;
+            }
+        };
+    }
+
+    /** Compose 側ラムダ（Eink2Kt$Eink2HomeContent$3$1$1）が持っている値。 */
+    private static final class BriefArgs {
+        Object homeData;
+        List<?> quickEntries;
+        List<String> recentPkgs;
+        /** 通常テーマと同じアプリメニュー（長押しメニュー）を開く関数。引数は AppEntry。 */
+        Function1<Object, Object> onAppMenu;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static BriefArgs extractArgs(Object lambdaObj) {
+        BriefArgs a = new BriefArgs();
+        if (lambdaObj == null) return a;
+        a.homeData = readLambdaField(lambdaObj, "$d");
+        Object q = readLambdaField(lambdaObj, "$quickEntries");
+        if (q instanceof List<?>) a.quickEntries = (List<?>) q;
+        Object r = readLambdaField(lambdaObj, "$recentPkgs");
+        if (r instanceof List<?>) a.recentPkgs = (List<String>) r;
+        Object m = readLambdaField(lambdaObj, "$onAppMenu");
+        if (m instanceof Function1) a.onAppMenu = (Function1<Object, Object>) m;
+        return a;
+    }
+
+    private static Object readLambdaField(Object obj, String name) {
+        try {
+            java.lang.reflect.Field f = obj.getClass().getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(obj);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public static View buildBriefHomeView(
@@ -232,6 +272,15 @@ public final class Eink2BriefHomeHelper {
             final Object homeData,
             final List<?> quickEntries,
             final List<String> recentPkgs) {
+        BriefArgs args = new BriefArgs();
+        args.homeData = homeData;
+        args.quickEntries = quickEntries;
+        args.recentPkgs = recentPkgs;
+        return buildBriefHomeView(ctx, args);
+    }
+
+    private static View buildBriefHomeView(final Context ctx, final BriefArgs args) {
+        final Object homeData = args.homeData;
 
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -332,9 +381,13 @@ public final class Eink2BriefHomeHelper {
 
         root.addView(spaceV(ctx, 8));
 
-        // 4. Minimal Dock (up to 5 apps)
-        root.addView(buildMinimalDock(ctx, quickEntries, recentPkgs), new LinearLayout.LayoutParams(
+        // 4. Minimal Dock: よく使うアプリに登録したアプリだけ（登録順）
+        FrameLayout dockHolder = new FrameLayout(ctx);
+        root.addView(dockHolder, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        DockState dockState = new DockState(dockHolder);
+        root.setTag(dockState);
+        refreshDock(ctx, dockState, args);
 
         return root;
     }
@@ -412,10 +465,47 @@ public final class Eink2BriefHomeHelper {
         return wrapInShadowBox(ctx, row);
     }
 
+    /** ドックの表示状態。タップ・長押し時は常に最新の recentPkgs / onAppMenu を使う。 */
+    private static final class DockState {
+        final FrameLayout holder;
+        String signature;
+        List<String> recentPkgs;
+        Function1<Object, Object> onAppMenu;
+        DockState(FrameLayout holder) {
+            this.holder = holder;
+        }
+    }
+
+    private static final int DOCK_MAX = 30;
+
+    /** 登録内容が変わったときだけドックを作り直す。 */
+    private static void refreshDock(Context ctx, DockState st, BriefArgs args) {
+        if (ctx == null || st == null) return;
+        st.recentPkgs = args.recentPkgs;
+        st.onAppMenu = args.onAppMenu;
+        String sig = dockSignature(ctx, args.quickEntries);
+        if (sig.equals(st.signature)) return;
+        st.signature = sig;
+        List<DockApp> apps = extractDockApps(ctx, args.quickEntries, DOCK_MAX);
+        st.holder.removeAllViews();
+        st.holder.addView(buildMinimalDock(ctx, apps, st), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+    }
+
     private static View buildMinimalDock(
             final Context ctx,
-            final List<?> quickEntries,
-            final List<String> recentPkgs) {
+            final List<DockApp> apps,
+            final DockState st) {
+
+        if (apps.isEmpty()) {
+            TextView hint = new TextView(ctx);
+            hint.setText("ドロワーでアプリを長押し →「よく使うアプリに登録」");
+            Eink2NavHelper.applyE2Text(hint, ctx, 12f, Eink2NavHelper.COLOR_INK, 0.5f);
+            hint.setSingleLine(true);
+            hint.setEllipsize(TextUtils.TruncateAt.END);
+            hint.setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9));
+            return wrapInShadowBox(ctx, hint);
+        }
 
         android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(ctx);
         hsv.setHorizontalScrollBarEnabled(false);
@@ -426,13 +516,6 @@ public final class Eink2BriefHomeHelper {
         dock.setGravity(Gravity.CENTER_VERTICAL);
         dock.setPadding(dp(ctx, 6), dp(ctx, 7), dp(ctx, 6), dp(ctx, 7));
 
-        List<DockApp> apps = extractDockApps(ctx, quickEntries, recentPkgs, 30);
-        if (apps.isEmpty()) {
-            View empty = new View(ctx);
-            empty.setVisibility(View.GONE);
-            return empty;
-        }
-
         ColorMatrix cm = new ColorMatrix();
         cm.setSaturation(0f);
         ColorMatrixColorFilter grayFilter = new ColorMatrixColorFilter(cm);
@@ -442,7 +525,8 @@ public final class Eink2BriefHomeHelper {
             LinearLayout item = new LinearLayout(ctx);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            item.setOnClickListener(v -> launchDockApp(ctx, app, recentPkgs));
+            item.setOnClickListener(v -> launchDockApp(ctx, app, st.recentPkgs));
+            item.setOnLongClickListener(v -> openDockAppMenu(app, st));
 
             FrameLayout iconBox = new FrameLayout(ctx);
             GradientDrawable bg = new GradientDrawable();
@@ -491,6 +575,18 @@ public final class Eink2BriefHomeHelper {
                 android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
 
         return wrapInShadowBox(ctx, hsv);
+    }
+
+    /** 通常テーマのよく使うアプリ欄と同じアプリメニュー（外す・アンインストールなど）を開く。 */
+    private static boolean openDockAppMenu(DockApp app, DockState st) {
+        Function1<Object, Object> menu = st.onAppMenu;
+        if (menu == null || app.appEntry == null) return false;
+        try {
+            menu.invoke(app.appEntry);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static View wrapInShadowBox(final Context ctx, View inner) {
@@ -731,60 +827,92 @@ public final class Eink2BriefHomeHelper {
         }
     }
 
-    private static List<DockApp> extractDockApps(
-            Context ctx, List<?> quickEntries, List<String> recentPkgs, int max) {
+    /**
+     * よく使うアプリ（QuickEntry$AppE）だけを登録順に並べる。
+     * アプリ一覧の読み込み前などで quickEntries にアプリがまだ無いときだけ、
+     * 同じ登録リスト（launcher の "pinned"）から組み立てる。
+     * 最近使ったアプリやデスクトップのアプリは混ぜない。
+     */
+    private static List<DockApp> extractDockApps(Context ctx, List<?> quickEntries, int max) {
         List<DockApp> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        if (quickEntries != null) {
-            for (Object entry : quickEntries) {
-                if (out.size() >= max) break;
-                if (entry == null) continue;
-                if (entry.getClass().getName().endsWith("QuickEntry$AppE")) {
-                    try {
-                        Object app = entry.getClass().getMethod("getApp").invoke(entry);
-                        if (app == null) continue;
-                        String pkg = String.valueOf(app.getClass().getMethod("getPkg").invoke(app));
-                        String label = String.valueOf(app.getClass().getMethod("getLabel").invoke(app));
-                        Bitmap icon = (Bitmap) app.getClass().getMethod("getIcon").invoke(app);
-                        if (seen.add(pkg)) {
-                            out.add(new DockApp(app, pkg, label, icon));
-                        }
-                    } catch (Throwable ignored) {
-                    }
+        for (Object app : quickEntryApps(quickEntries)) {
+            if (out.size() >= max) break;
+            try {
+                String pkg = String.valueOf(app.getClass().getMethod("getPkg").invoke(app));
+                String label = String.valueOf(app.getClass().getMethod("getLabel").invoke(app));
+                Object iconObj = app.getClass().getMethod("getIcon").invoke(app);
+                Bitmap icon = iconObj instanceof Bitmap ? (Bitmap) iconObj : null;
+                if (seen.add(pkg)) {
+                    out.add(new DockApp(app, pkg, label, icon));
                 }
+            } catch (Throwable ignored) {
             }
         }
-        android.content.pm.PackageManager pm = ctx.getPackageManager();
-        SharedPreferences launcherSp = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE);
-        if (out.size() < max) {
-            addPkgsCsvToDock(pm, launcherSp.getString("pinned", ""), out, seen, max);
-        }
-        if (out.size() < max && recentPkgs != null) {
-            for (String pkg : recentPkgs) {
+        if (out.isEmpty()) {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            for (String pkg : pinnedCsvPkgs(ctx)) {
                 if (out.size() >= max) break;
                 addPkgToDock(pm, pkg, out, seen);
             }
         }
-        if (out.size() < max) {
-            addPkgsCsvToDock(pm, launcherSp.getString("desktop", ""), out, seen, max);
+        return out;
+    }
+
+    /** quickEntries のうちアプリ（AppE）の AppEntry だけを取り出す。フォルダ・Webショートカット等は除く。 */
+    private static List<Object> quickEntryApps(List<?> quickEntries) {
+        List<Object> apps = new ArrayList<>();
+        if (quickEntries == null) return apps;
+        for (Object entry : quickEntries) {
+            if (entry == null) continue;
+            if (!entry.getClass().getName().endsWith("QuickEntry$AppE")) continue;
+            try {
+                Object app = entry.getClass().getMethod("getApp").invoke(entry);
+                if (app != null) apps.add(app);
+            } catch (Throwable ignored) {
+            }
+        }
+        return apps;
+    }
+
+    private static List<String> pinnedCsvPkgs(Context ctx) {
+        List<String> out = new ArrayList<>();
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE);
+            String csv = sp.getString("pinned", "");
+            if (csv == null || csv.isEmpty()) return out;
+            for (String raw : csv.split(",")) {
+                if (raw == null) continue;
+                String pkg = raw.trim();
+                if (!pkg.isEmpty()) out.add(pkg);
+            }
+        } catch (Throwable ignored) {
         }
         return out;
     }
 
-    private static void addPkgsCsvToDock(
-            android.content.pm.PackageManager pm,
-            String csv,
-            List<DockApp> out,
-            Set<String> seen,
-            int max) {
-        if (csv == null || csv.isEmpty()) return;
-        String[] parts = csv.split(",");
-        for (String raw : parts) {
-            if (out.size() >= max) break;
-            if (raw != null) {
-                addPkgToDock(pm, raw.trim(), out, seen);
+    /** 登録内容が変わったかを判定するための文字列。 */
+    private static String dockSignature(Context ctx, List<?> quickEntries) {
+        StringBuilder sb = new StringBuilder();
+        List<Object> apps = quickEntryApps(quickEntries);
+        if (!apps.isEmpty()) {
+            sb.append("q:");
+            for (Object app : apps) {
+                String pkg;
+                try {
+                    pkg = String.valueOf(app.getClass().getMethod("getPkg").invoke(app));
+                } catch (Throwable t) {
+                    pkg = "?";
+                }
+                sb.append(pkg).append('@').append(System.identityHashCode(app)).append(',');
+            }
+        } else {
+            sb.append("p:");
+            for (String pkg : pinnedCsvPkgs(ctx)) {
+                sb.append(pkg).append(',');
             }
         }
+        return sb.toString();
     }
 
     private static void addPkgToDock(
@@ -799,8 +927,19 @@ public final class Eink2BriefHomeHelper {
             String label = String.valueOf(pm.getApplicationLabel(ai));
             android.graphics.drawable.Drawable dr = pm.getApplicationIcon(ai);
             Bitmap bmp = drawableToBitmap(dr);
-            out.add(new DockApp(null, pkg, label, bmp));
+            out.add(new DockApp(newAppEntry(pkg, label, bmp), pkg, label, bmp));
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** 長押しメニューに渡せるよう、登録リストから組み立てたアプリにも AppEntry を作っておく。 */
+    private static Object newAppEntry(String pkg, String label, Bitmap icon) {
+        try {
+            Class<?> cls = Class.forName("com.qnaiv.folddesktop.AppEntry");
+            return cls.getConstructor(String.class, String.class, Bitmap.class, int.class)
+                    .newInstance(pkg, label, icon, 0);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
