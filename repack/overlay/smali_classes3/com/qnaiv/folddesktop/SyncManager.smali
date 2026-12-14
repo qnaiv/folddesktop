@@ -2270,13 +2270,8 @@
     .param p1, "s"    # Lcom/qnaiv/folddesktop/Sections;
 
     .line 362
-    invoke-virtual {p1}, Lcom/qnaiv/folddesktop/Sections;->getSettingsLauncher()Ljava/util/Map;
-
-    move-result-object v0
-
-    invoke-direct {p0, v0}, Lcom/qnaiv/folddesktop/SyncManager;->canonTyped(Ljava/util/Map;)Ljava/lang/String;
-
-    move-result-object v0
+    # Home screen settings are per-device now: leave them out of the settings hash.
+    const-string v0, ""
 
     .line 363
     invoke-virtual {p1}, Lcom/qnaiv/folddesktop/Sections;->getSettingsFocus()Ljava/util/Map;
@@ -2899,11 +2894,7 @@
     if-eqz v1, :cond_5
 
     .line 768
-    invoke-virtual {v0}, Lcom/qnaiv/folddesktop/Sections;->getSettingsLauncher()Ljava/util/Map;
-
-    move-result-object v1
-
-    invoke-direct {v10, v14, v1}, Lcom/qnaiv/folddesktop/SyncManager;->applyLauncherValues(Landroid/content/Context;Ljava/util/Map;)V
+    # Do not apply another device's home screen settings.
 
     .line 769
     sget-object v1, Lcom/qnaiv/folddesktop/FocusStore;->INSTANCE:Lcom/qnaiv/folddesktop/FocusStore;
@@ -2917,11 +2908,7 @@
     invoke-virtual {v1, v14, v2}, Lcom/qnaiv/folddesktop/FocusStore;->applySyncSettings(Landroid/content/Context;Ljava/util/Map;)V
 
     .line 772
-    invoke-virtual {v0}, Lcom/qnaiv/folddesktop/Sections;->getSettingsLauncher()Ljava/util/Map;
-
-    move-result-object v1
-
-    invoke-virtual {v15, v1}, Lcom/qnaiv/folddesktop/Sections;->setSettingsLauncher(Ljava/util/Map;)V
+    # Keep this device's own home screen settings in the payload.
 
     .line 773
     invoke-virtual {v0}, Lcom/qnaiv/folddesktop/Sections;->getSettingsFocus()Ljava/util/Map;
