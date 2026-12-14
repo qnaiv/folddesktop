@@ -146,13 +146,30 @@ jobs:
           sed -i "s/GMS_VERSION_PLACEHOLDER/$GMS_VER/" apktool_out/AndroidManifest.xml
           grep -n 'com.google.android.gms.version' apktool_out/AndroidManifest.xml
           # Unpack every library class the base APK does not already have.
-          mkdir -p gms_cls
-          for j in gms/jars/*.jar; do unzip -q -o "$j" -x 'META-INF/*' -d gms_cls; done
-          find gms_cls -name '*.class' | while read -r c; do
-            rel="${c#gms_cls/}"; rel="${rel%.class}"
-            if ls apktool_out/smali*/"$rel.smali" >/dev/null 2>&1; then rm -f "$c"; fi
-          done
-          find gms_cls -type f ! -name '*.class' -delete
+          python3 - <<'PY'
+          import glob, os, zipfile
+          have = set()
+          for d in glob.glob('apktool_out/smali*'):
+              for root, _, files in os.walk(d):
+                  for f in files:
+                      if f.endswith('.smali'):
+                          have.add(os.path.relpath(os.path.join(root, f), d)[:-6])
+          kept = skipped = 0
+          for j in sorted(glob.glob('gms/jars/*.jar')):
+              with zipfile.ZipFile(j) as z:
+                  for n in z.namelist():
+                      if not n.endswith('.class') or n.startswith('META-INF/') or n.endswith('module-info.class'):
+                          continue
+                      if n[:-6] in have:
+                          skipped += 1
+                          continue
+                      p = os.path.join('gms_cls', n)
+                      os.makedirs(os.path.dirname(p), exist_ok=True)
+                      with open(p, 'wb') as out:
+                          out.write(z.read(n))
+                      kept += 1
+          print('library classes kept: %d, already in base APK: %d' % (kept, skipped))
+          PY
           # Placeholder R classes for library packages (ids are 0, see gen_r_stubs.py).
           python3 repack/tools/gen_r_stubs.py gms/rtxt apktool_out gms_rsrc
           RSRCS=$(find gms_rsrc -name '*.java')
