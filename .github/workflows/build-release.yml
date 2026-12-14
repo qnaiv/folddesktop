@@ -12,6 +12,14 @@ on:
     paths-ignore:
       - '**.md'
       - 'LICENSE*'
+  # A pull request into main builds the APK as an Actions artifact only (no
+  # tag, no release), so a change can be tried on the phone before merging.
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE*'
   workflow_dispatch:
     inputs:
       version_name:
@@ -34,13 +42,17 @@ permissions:
   contents: write
 
 # Run releases one at a time so two merges never pick the same version.
+# Pull request test builds get their own group so they never hold up a release.
 concurrency:
-  group: build-release
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('pr-build-{0}', github.ref) || 'build-release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Google sign-in for Drive sync (AuthorizationClient).
+      GMS_AUTH_VERSION: '21.2.0'
 
     steps:
       - name: Checkout repository
@@ -79,13 +91,24 @@ jobs:
                     ;;
                 esac
               done
-              TAG="$BASE.$((LAST + 1))"
-              echo "Next version from VERSION=$BASE: $TAG"
+              if [ "${{ github.event_name }}" = "pull_request" ]; then
+                # Test build: same versionCode as the latest release so it installs
+                # over it, and the next real release still counts as an update.
+                [ "$LAST" -lt 0 ] && LAST=0
+                TAG="$BASE.$LAST"
+                echo "Pull request test build on top of $TAG"
+              else
+                TAG="$BASE.$((LAST + 1))"
+                echo "Next version from VERSION=$BASE: $TAG"
+              fi
             fi
             VNAME="$TAG"
             # versionCode = MAJOR*100000 + MINOR*1000 + PATCH (0.3.43 -> 3043, 0.4.0 -> 4000)
             IFS=. read -r MAJOR MINOR PATCH <<< "$TAG"
             VCODE=$(( ${MAJOR:-0} * 100000 + ${MINOR:-0} * 1000 + ${PATCH:-0} ))
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              VNAME="$TAG-pr${{ github.event.pull_request.number }}"
+            fi
           fi
           echo "version_name=$VNAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
@@ -114,6 +137,55 @@ jobs:
           open(p, 'w').write(s)
           "
 
+      - name: Fetch Google Play services (sign-in for Drive sync) and build its dex
+        run: |
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          D8="$ANDROID_HOME/build-tools/35.0.0/d8"
+          python3 repack/tools/fetch_gms.py gms "com.google.android.gms:play-services-auth:$GMS_AUTH_VERSION"
+          GMS_VER=$(cat gms/gms_version)
+          sed -i "s/GMS_VERSION_PLACEHOLDER/$GMS_VER/" apktool_out/AndroidManifest.xml
+          grep -n 'com.google.android.gms.version' apktool_out/AndroidManifest.xml
+          # Unpack every library class the base APK does not already have.
+          python3 - <<'PY'
+          import glob, os, zipfile
+          have = set()
+          for d in glob.glob('apktool_out/smali*'):
+              for root, _, files in os.walk(d):
+                  for f in files:
+                      if f.endswith('.smali'):
+                          have.add(os.path.relpath(os.path.join(root, f), d)[:-6])
+          kept = skipped = 0
+          for j in sorted(glob.glob('gms/jars/*.jar')):
+              with zipfile.ZipFile(j) as z:
+                  for n in z.namelist():
+                      if not n.endswith('.class') or n.startswith('META-INF/') or n.endswith('module-info.class'):
+                          continue
+                      if n[:-6] in have:
+                          skipped += 1
+                          continue
+                      p = os.path.join('gms_cls', n)
+                      os.makedirs(os.path.dirname(p), exist_ok=True)
+                      with open(p, 'wb') as out:
+                          out.write(z.read(n))
+                      kept += 1
+          print('library classes kept: %d, already in base APK: %d' % (kept, skipped))
+          PY
+          # Placeholder R classes for library packages (ids are 0, see gen_r_stubs.py).
+          python3 repack/tools/gen_r_stubs.py gms/rtxt apktool_out gms_rsrc
+          RSRCS=$(find gms_rsrc -name '*.java')
+          if [ -n "$RSRCS" ]; then javac --release 11 -nowarn -d gms_cls $RSRCS; fi
+          GMS_CP=$(ls gms/jars/*.jar | tr '\n' ':')
+          echo "GMS_CP=$GMS_CP" >> "$GITHUB_ENV"
+          (cd gms_cls && jar cf ../gms_filtered.jar .)
+          mkdir -p gms_dex
+          CP_ARGS=(); for j in gms/jars/*.jar; do CP_ARGS+=(--classpath "$j"); done
+          "$D8" --min-api 26 --lib "$ANDROID_JAR" "${CP_ARGS[@]}" --output gms_dex gms_filtered.jar
+          # Number the library dex files after classes5.dex (the custom sources).
+          i=6
+          for f in $(ls gms_dex/classes*.dex | sort -V); do mv "$f" "gms_dex/classes$i.dex.tmp"; i=$((i + 1)); done
+          for f in gms_dex/*.tmp; do mv "$f" "${f%.tmp}"; done
+          ls -la gms_dex
+
       - name: Compile custom Java sources and build classes5.dex
         run: |
           ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
@@ -131,9 +203,12 @@ jobs:
             "app/src/main/java/com/qnaiv/folddesktop/QuickLauncherActivity.java"
             "app/src/main/java/com/qnaiv/folddesktop/ScheduleActivity.java"
             "app/src/main/java/com/qnaiv/folddesktop/UninstallHelper.java"
+            "app/src/main/java/com/qnaiv/folddesktop/GoogleDriveSync.java"
+            "app/src/main/java/com/qnaiv/folddesktop/GoogleSignInActivity.java"
           )
-          javac --release 11 -cp "$ANDROID_JAR" -d dream_cls $STUBS "${CUSTOM_SRCS[@]}"
-          "$D8" --min-api 26 --lib "$ANDROID_JAR" --output dream_dex dream_cls/com/qnaiv/folddesktop/*.class
+          javac --release 11 -cp "$ANDROID_JAR:$GMS_CP" -d dream_cls $STUBS "${CUSTOM_SRCS[@]}"
+          CP_ARGS=(); for j in gms/jars/*.jar; do CP_ARGS+=(--classpath "$j"); done
+          "$D8" --min-api 26 --lib "$ANDROID_JAR" "${CP_ARGS[@]}" --output dream_dex dream_cls/com/qnaiv/folddesktop/*.class
           mv dream_dex/classes.dex dream_dex/classes5.dex
 
       - name: Build, inject classes5.dex, align, and sign APK
@@ -144,6 +219,7 @@ jobs:
           APK_OUT="FoldDesktop-${{ steps.ver.outputs.version_name }}-debug.apk"
           java -jar apktool.jar b -f apktool_out -o unsigned.apk
           jar uf unsigned.apk -C dream_dex classes5.dex
+          (cd gms_dex && jar uf ../unsigned.apk classes*.dex)
           "$BT/zipalign" -f -p 4 unsigned.apk aligned.apk
           echo "$DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
           "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android --out "$APK_OUT" aligned.apk

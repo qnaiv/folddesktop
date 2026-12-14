@@ -64,6 +64,9 @@
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/minimal_sleep_service"/>
         </service>
+        <activity android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.GoogleSignInActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <activity android:exported="false" android:name="com.google.android.gms.common.api.GoogleApiActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <meta-data android:name="com.google.android.gms.version" android:value="GMS_VERSION_PLACEHOLDER"/>
         <receiver android:exported="false" android:name="com.qnaiv.folddesktop.LocAlarmReceiver"/>
         <receiver android:exported="false" android:name="com.qnaiv.folddesktop.LocBootReceiver">
             <intent-filter>

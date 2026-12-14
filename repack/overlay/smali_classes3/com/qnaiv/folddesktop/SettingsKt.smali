@@ -24481,12 +24481,12 @@
 
     if-eqz v0, :cond_a6
 
-    const-string v0, "\u8a2d\u5b9a\u6e08\u307f"
+    const-string v0, "\u30ed\u30b0\u30a4\u30f3\u6e08\u307f"
 
     goto :goto_94
 
     :cond_a6
-    const-string v0, "\u672a\u8a2d\u5b9a \u2192"
+    const-string v0, "\u30ed\u30b0\u30a4\u30f3 \u2192"
 
     :goto_94
     move-object/from16 v53, v0
@@ -24593,7 +24593,7 @@
     invoke-interface {v5}, Landroidx/compose/runtime/Composer;->endReplaceGroup()V
 
     .line 836
-    const-string v52, "\u30c8\u30fc\u30af\u30f3"
+    const-string v52, "Google\u30a2\u30ab\u30a6\u30f3\u30c8"
 
     const/16 v57, 0xc06
 
@@ -24713,7 +24713,7 @@
     invoke-interface {v5}, Landroidx/compose/runtime/Composer;->endReplaceGroup()V
 
     .line 841
-    const-string v52, "\u30ea\u30dd\u30b8\u30c8\u30ea"
+    const-string v52, "\u4fdd\u5b58\u5148"
 
     const/16 v54, 0x0
 
@@ -25226,7 +25226,7 @@
     nop
 
     .line 868
-    const-string v93, "\u8a2d\u5b9a\u30fb\u96c6\u4e2d\u306e\u8a18\u9332\u30fb\u30dd\u30e2\u30c9\u30fc\u30ed\u30fb\u7fd2\u6163\u304c\u3001\u30ea\u30dd\u30b8\u30c8\u30ea\u306e sync.json \u3092\u4ecb\u3057\u3066\u7aef\u672b\u9593\u3067\u63c3\u3044\u307e\u3059\u3002\u30dd\u30e2\u30c9\u30fc\u30ed\u306e\u8a18\u9332\u3068\u7d42\u4e86\u306e\u5408\u56f3\u306f\u3001\u958b\u59cb\u3057\u305f\u7aef\u672b\u3060\u3051\u304c\u884c\u3044\u307e\u3059\u3002\u79fb\u52d5\u30ed\u30b0\u3068\u901a\u77e5\u30ed\u30b0\u306f\u540c\u671f\u3055\u308c\u307e\u305b\u3093\u3002"
+    const-string v93, "\u8a2d\u5b9a\u30fb\u96c6\u4e2d\u306e\u8a18\u9332\u30fb\u30dd\u30e2\u30c9\u30fc\u30ed\u30fb\u7fd2\u6163\u304c\u3001Google\u30c9\u30e9\u30a4\u30d6\u306e\u30a2\u30d7\u30ea\u5c02\u7528\u30d5\u30a9\u30eb\u30c0\u3092\u4ecb\u3057\u3066\u7aef\u672b\u9593\u3067\u63c3\u3044\u307e\u3059\u3002\u30dd\u30e2\u30c9\u30fc\u30ed\u306e\u8a18\u9332\u3068\u7d42\u4e86\u306e\u5408\u56f3\u306f\u3001\u958b\u59cb\u3057\u305f\u7aef\u672b\u3060\u3051\u304c\u884c\u3044\u307e\u3059\u3002\u79fb\u52d5\u30ed\u30b0\u3068\u901a\u77e5\u30ed\u30b0\u306f\u540c\u671f\u3055\u308c\u307e\u305b\u3093\u3002"
 
     const/16 v101, 0x0
 
@@ -25918,7 +25918,7 @@
 
     const-string v53, "\u540c\u671f"
 
-    const-string v54, "\u8a2d\u5b9a\u30fb\u96c6\u4e2d\u30fb\u7fd2\u6163\u3092\u7aef\u672b\u9593\u3067\u540c\u671f\uff08GitHub\uff09"
+    const-string v54, "\u8a2d\u5b9a\u30fb\u96c6\u4e2d\u30fb\u7fd2\u6163\u3092\u7aef\u672b\u9593\u3067\u540c\u671f\uff08Google\u30c9\u30e9\u30a4\u30d6\uff09"
 
     const/16 v57, 0xdb6
 
@@ -30378,10 +30378,7 @@
     .locals 1
     .param p0, "$showSyncTokenDialog$delegate"    # Landroidx/compose/runtime/MutableState;
 
-    .line 840
-    const/4 v0, 0x1
-
-    invoke-static {p0, v0}, Lcom/qnaiv/folddesktop/SettingsKt;->SettingsScreen$lambda$105(Landroidx/compose/runtime/MutableState;Z)V
+    invoke-static {}, Lcom/qnaiv/folddesktop/GoogleDriveSync;->openLogin()V
 
     sget-object v0, Lkotlin/Unit;->INSTANCE:Lkotlin/Unit;
 
@@ -30391,11 +30388,6 @@
 .method private static final SettingsScreen$lambda$203$lambda$198$lambda$197(Landroidx/compose/runtime/MutableState;)Lkotlin/Unit;
     .locals 1
     .param p0, "$showSyncRepoDialog$delegate"    # Landroidx/compose/runtime/MutableState;
-
-    .line 844
-    const/4 v0, 0x1
-
-    invoke-static {p0, v0}, Lcom/qnaiv/folddesktop/SettingsKt;->SettingsScreen$lambda$108(Landroidx/compose/runtime/MutableState;Z)V
 
     sget-object v0, Lkotlin/Unit;->INSTANCE:Lkotlin/Unit;
 
