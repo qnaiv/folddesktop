@@ -2,8 +2,16 @@ name: Build and Release FoldDesktop APK
 
 on:
   push:
+    # A push to main (a merged PR) builds and releases the next patch of the
+    # MAJOR.MINOR in VERSION. Pushing a v* tag by hand still works as before.
+    branches:
+      - main
     tags:
       - 'v*'
+    # Path filters only apply to branch pushes; tag pushes always run.
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE*'
   workflow_dispatch:
     inputs:
       version_name:
@@ -24,6 +32,11 @@ on:
 
 permissions:
   contents: write
+
+# Run releases one at a time so two merges never pick the same version.
+concurrency:
+  group: build-release
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -52,7 +65,23 @@ jobs:
             VNAME="${{ inputs.version_name }}"
             VCODE="${{ inputs.version_code }}"
           else
-            TAG="${GITHUB_REF_NAME#v}"
+            if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+              TAG="${GITHUB_REF_NAME#v}"
+            else
+              # main push: next patch after the highest existing vMAJOR.MINOR.* tag (0 if none)
+              BASE=$(tr -d '[:space:]' < VERSION)
+              LAST=-1
+              for t in $(git ls-remote --tags origin | awk '{print $2}' | sed -e 's#^refs/tags/##' -e 's#\^{}$##'); do
+                case "$t" in
+                  "v$BASE".*)
+                    P="${t#"v$BASE".}"
+                    if [[ "$P" =~ ^[0-9]+$ ]] && [ "$P" -gt "$LAST" ]; then LAST="$P"; fi
+                    ;;
+                esac
+              done
+              TAG="$BASE.$((LAST + 1))"
+              echo "Next version from VERSION=$BASE: $TAG"
+            fi
             VNAME="$TAG"
             # versionCode = MAJOR*100000 + MINOR*1000 + PATCH (0.3.43 -> 3043, 0.4.0 -> 4000)
             IFS=. read -r MAJOR MINOR PATCH <<< "$TAG"
@@ -139,5 +168,5 @@ jobs:
           if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_OUT" version.json -R "${{ github.repository }}" --clobber
           else
-            gh release create "$TAG" "$APK_OUT" version.json -R "${{ github.repository }}" --title "$TAG" --notes "Built via GitHub Actions ($TAG, versionCode ${{ steps.ver.outputs.version_code }})"
+            gh release create "$TAG" "$APK_OUT" version.json -R "${{ github.repository }}" --target "$GITHUB_SHA" --title "$TAG" --notes "Built via GitHub Actions ($TAG, versionCode ${{ steps.ver.outputs.version_code }})"
           fi
