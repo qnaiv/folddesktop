@@ -23783,6 +23783,43 @@
 
     invoke-static/range {v52 .. v58}, Lcom/qnaiv/folddesktop/SettingsKt;->SettingsRow(Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
 
+    const-string v52, "\u4f7f\u7528\u72b6\u6cc1\u5206\u6790"
+
+    const-string v53, "\u958b\u304f \u2192"
+
+    const/16 v54, 0x0
+
+    invoke-static {v12}, Lcom/qnaiv/folddesktop/EntryPointsHook;->usageAnalysisAction(Landroid/content/Context;)Lkotlin/jvm/functions/Function0;
+
+    move-result-object v55
+
+    const/16 v57, 0x6
+
+    const/16 v58, 0x0
+
+    move-object/from16 v56, v5
+
+    invoke-static/range {v52 .. v58}, Lcom/qnaiv/folddesktop/SettingsKt;->SettingsRow(Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
+
+    const-string v52, "\u5236\u9650\u8a2d\u5b9a"
+
+    const-string v53, "\u958b\u304f \u2192"
+
+    const/16 v54, 0x0
+
+    invoke-static {v12}, Lcom/qnaiv/folddesktop/EntryPointsHook;->restrictionSettingsAction(Landroid/content/Context;)Lkotlin/jvm/functions/Function0;
+
+    move-result-object v55
+
+    const/16 v57, 0x6
+
+    const/16 v58, 0x0
+
+    move-object/from16 v56, v5
+
+    invoke-static/range {v52 .. v58}, Lcom/qnaiv/folddesktop/SettingsKt;->SettingsRow(Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
+
+
     .line 766
     nop
 

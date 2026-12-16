@@ -214,6 +214,7 @@ jobs:
             "app/src/main/java/com/qnaiv/folddesktop/LastNightCardHook.java"
             "app/src/main/java/com/qnaiv/folddesktop/SleepUi.java"
             "app/src/main/java/com/qnaiv/folddesktop/FocusPrefs.java"
+            "app/src/main/java/com/qnaiv/folddesktop/EntryPointsHook.java"
           )
           javac --release 11 -cp "$ANDROID_JAR:$GMS_CP" -d dream_cls $STUBS "${CUSTOM_SRCS[@]}"
           CP_ARGS=(); for j in gms/jars/*.jar; do CP_ARGS+=(--classpath "$j"); done
