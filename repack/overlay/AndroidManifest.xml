@@ -15,11 +15,13 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:maxSdkVersion="32" android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+    <uses-permission android:name="android.permission.health.READ_SLEEP"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
+        <package android:name="com.android.healthconnect"/>
     </queries>
     <permission android:name="com.qnaiv.folddesktop.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature"/>
     <uses-permission android:name="com.qnaiv.folddesktop.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/>
@@ -40,6 +42,20 @@
             </intent-filter>
         </activity>
         <activity android:exported="true" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.NewsActivity" android:theme="@style/Theme.FoldDesktop"/>
+        <activity android:exported="true" android:label="使用状況分析" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.UsageAnalysisActivity" android:theme="@style/Theme.FoldDesktop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:exported="false" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.RestrictionSettingsActivity" android:theme="@style/Theme.FoldDesktop"/>
+        <activity android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.GateBlockActivity" android:theme="@style/Theme.FoldDesktop"/>
+        <activity-alias android:exported="true" android:name="com.qnaiv.folddesktop.HealthPermissionsAlias" android:targetActivity="com.qnaiv.folddesktop.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE"/>
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS"/>
+            </intent-filter>
+        </activity-alias>
         <activity android:exported="true" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.ScheduleActivity" android:theme="@style/Theme.FoldDesktop"/>
         <activity android:exported="false" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.QuickLauncherActivity" android:theme="@style/Theme.FoldDesktop" android:windowSoftInputMode="stateVisible|adjustResize"/>
         <activity android:exported="true" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.MinimalOptionsActivity" android:theme="@style/Theme.FoldDesktop"/>
