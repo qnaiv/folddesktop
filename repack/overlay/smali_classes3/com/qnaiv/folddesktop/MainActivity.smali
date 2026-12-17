@@ -1089,12 +1089,10 @@
 .end method
 
 .method public final openFocusSettings()V
-    .locals 1
+    .locals 0
 
     .line 392
-    const/4 v0, 0x1
-
-    invoke-direct {p0, v0}, Lcom/qnaiv/folddesktop/MainActivity;->setShowFocusSettings(Z)V
+    invoke-static {p0}, Lcom/qnaiv/folddesktop/EntryPointsHook;->openFocusHabit(Landroid/content/Context;)V
 
     return-void
 .end method

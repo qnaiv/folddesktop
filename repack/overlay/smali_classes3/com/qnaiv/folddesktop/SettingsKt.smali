@@ -25656,9 +25656,9 @@
     .line 480
     const-string v52, "focus"
 
-    const-string v53, "\u96c6\u4e2d"
+    const-string v53, "\u96c6\u4e2d\u3068\u7fd2\u6163"
 
-    const-string v54, "\u6642\u9593\u5e2f\u306e\u5236\u9650\u30fb\u4e0a\u9650\u30fb\u30dd\u30e2\u30c9\u30fc\u30ed\u30fb\u7a3c\u3044\u3060\u6642\u9593"
+    const-string v54, "\u30dd\u30e2\u30c9\u30fc\u30ed\u30fb\u7fd2\u6163\u30b2\u30fc\u30c8\u30fb\u5236\u9650"
 
     const/16 v57, 0x1b6
 

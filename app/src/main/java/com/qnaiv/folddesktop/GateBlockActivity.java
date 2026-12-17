@@ -99,7 +99,9 @@ public class GateBlockActivity extends Activity {
         settings.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                startActivity(new Intent(GateBlockActivity.this, RestrictionSettingsActivity.class));
+                Intent i = new Intent(GateBlockActivity.this, FocusHabitActivity.class);
+                i.putExtra(FocusHabitActivity.EXTRA_PAGE, FocusHabitActivity.PAGE_RESTRICT);
+                startActivity(i);
             }
         });
         root.addView(settings);

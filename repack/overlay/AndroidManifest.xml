@@ -48,7 +48,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <activity android:exported="false" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.RestrictionSettingsActivity" android:theme="@style/Theme.FoldDesktop"/>
+        <activity android:exported="false" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.FocusHabitActivity" android:theme="@style/Theme.FoldDesktop"/>
         <activity android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTop" android:name="com.qnaiv.folddesktop.GateBlockActivity" android:theme="@style/Theme.FoldDesktop"/>
         <activity-alias android:exported="true" android:name="com.qnaiv.folddesktop.HealthPermissionsAlias" android:targetActivity="com.qnaiv.folddesktop.MainActivity">
             <intent-filter>

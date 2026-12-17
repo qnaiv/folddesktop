@@ -176,7 +176,9 @@ public class UsageAnalysisActivity extends Activity {
         settingsBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                startActivity(new Intent(UsageAnalysisActivity.this, RestrictionSettingsActivity.class));
+                Intent i = new Intent(UsageAnalysisActivity.this, FocusHabitActivity.class);
+                i.putExtra(FocusHabitActivity.EXTRA_PAGE, FocusHabitActivity.PAGE_RESTRICT);
+                startActivity(i);
             }
         });
         root.addView(settingsBtn);
