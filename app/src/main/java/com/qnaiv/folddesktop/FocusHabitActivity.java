@@ -2,7 +2,6 @@ package com.qnaiv.folddesktop;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.TimePickerDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -10,21 +9,25 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
-import android.text.InputType;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.Button;
+import android.view.ViewGroup;
 import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.TimePicker;
 import android.widget.Toast;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
@@ -34,20 +37,50 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import androidx.compose.foundation.ScrollKt;
+import androidx.compose.foundation.ScrollState;
+import androidx.compose.foundation.layout.Arrangement;
+import androidx.compose.foundation.layout.ColumnKt;
+import androidx.compose.foundation.layout.ColumnScope;
+import androidx.compose.foundation.layout.SizeKt;
+import androidx.compose.runtime.Composer;
+import androidx.compose.runtime.MutableState;
+import androidx.compose.ui.Alignment;
+import androidx.compose.ui.Modifier;
+import androidx.compose.ui.platform.ComposeView;
+import androidx.compose.ui.viewinterop.AndroidView_androidKt;
+import kotlin.Unit;
+import kotlin.jvm.functions.Function0;
+import kotlin.jvm.functions.Function1;
+import kotlin.jvm.functions.Function2;
+import kotlin.jvm.functions.Function3;
+
 /**
- * 「集中と習慣」 — the restructured focus settings (plan A: hub + sub-pages).
+ * 「集中と習慣」 — hub + sub-pages, rebuilt as a Compose screen (plan A).
  *
- * Replaces the base app's flat FocusSettingsScreen and the standalone
- * RestrictionSettingsActivity. The hub shows an "いまの状態" card and three
- * group rows; each group opens a sub-page:
- *   集中 — pomodoro / earned time / breath
- *   習慣 — the habit gate (exercises, combos, target categories, app exceptions)
- *   制限 — night time-band restriction (editing lives here now) /
- *          prerequisite-action gate rules (GateRules) /
- *          per-app and per-category daily caps (+ unclassified assignment)
+ * The UI is composed from the base app's own settings components
+ * (SettingsRow / SettingsSection / SettingsMenuRow, the FocusUiKt dialogs and
+ * CategoryDetailScreen) through {@link ComposeBridge}, so colours, spacing,
+ * typography, dialogs and theme tracking (Ledger) match the existing
+ * settings screen exactly. The previous native (SleepUi) implementation is
+ * gone from this screen; SleepUi itself remains for UsageAnalysisActivity
+ * and GateBlockActivity.
+ *
+ * Pages:
+ *   hub      — 「いまの状態」 status rows + group menu rows + footer note
+ *   集中     — pomodoro / ポモドーロで貯めた時間 / 開く前のひと呼吸
+ *   習慣     — 習慣ゲート (toggle, exercises, 時間帯ごとの運動,
+ *              対象カテゴリ, 例外にするアプリ)
+ *   制限     — 時間帯の制限 / チェックで解除する制限 (GateRules) /
+ *              アプリごとの1日の上限 / カテゴリごとの1日の上限
+ *   category — delegated to the base CategoryDetailScreen (also -1 =
+ *              カテゴリ未設定のアプリ)
+ *   gateEdit — チェックで解除する制限 add/edit sub-page (draft based)
+ *
  * All values are read/written through the same SharedPreferences keys the
- * base app uses (focus / habit / gate_rules), so existing settings and the
- * guard service keep working unchanged.
+ * base app uses (focus / habit / gate_rules) via FocusPrefs / HabitPrefs /
+ * GateRules, so existing settings and the guard service keep working
+ * unchanged.
  */
 public class FocusHabitActivity extends Activity {
 
@@ -62,14 +95,60 @@ public class FocusHabitActivity extends Activity {
     private static final int PAGE_RESTRICT_I = 3;
     private static final int PAGE_CAT_I = 4;
     private static final int PAGE_UNCLASSIFIED_I = 5;
+    private static final int PAGE_GATE_EDIT_I = 6;
 
     /** Category display order, same as the base CategoryResolver. */
     private static final int[] CAT_ORDER = {2, 1, 0, 3, 4, 5, 6, 7};
 
+    // dialog kinds (Compose dialogs from FocusUiKt, via ComposeBridge)
+    private static final int DLG_NONE = 0;
+    private static final int DLG_PRESET = 1;
+    private static final int DLG_STEPPER = 2;
+    private static final int DLG_TIME = 3;
+    private static final int DLG_EXERCISE = 4;
+    private static final int DLG_HABIT_RULE = 5;
+    private static final int DLG_CAP = 6;
+    private static final int DLG_ALLOWED = 7;
+    private static final int DLG_APP_PICK = 8;
+
     private int page = PAGE_HUB;
     private int catDetail = 0;
-    private LinearLayout root;
+
+    private MutableState<Integer> tick;
+    private int seq;
+
     private Map<String, Long> todayUsageMs;
+    private List<Object> entriesCache;
+    private Set<String> settingsPkgsCache;
+
+    // ---- dialog state (one dialog at a time)
+    private int dlg = DLG_NONE;
+    private String dlgTitle;
+    private int dlgValue;
+    private String dlgUnit;
+    private List<Integer> dlgOptions;
+    private int dlgMin;
+    private int dlgMax;
+    private Integer dlgBoxed;
+    private Object dlgObj;
+    private List<?> dlgList;
+    private List<String> dlgStrList;
+    private Function1<Integer, Unit> dlgOnInt;
+    private Function1<Object, Unit> dlgOnObj;
+    private Function1<String, Unit> dlgOnStr;
+    private Function0<Unit> dlgOnDelete;
+    private Runnable dlgOnDismissAction;
+
+    // ---- night window edit chain (開始 -> 終了)
+    private int winEditIdx = -1;
+    private int[] winWork;
+    private List<int[]> winBase;
+
+    // ---- gate rule editor draft
+    private GateRules.Rule gateDraft;
+    private boolean gateIsNew;
+
+    // ------------------------------------------------------------ lifecycle
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -79,123 +158,217 @@ public class FocusHabitActivity extends Activity {
         if (PAGE_FOCUS.equals(p)) page = PAGE_FOCUS_I;
         else if (PAGE_HABIT.equals(p)) page = PAGE_HABIT_I;
         else if (PAGE_RESTRICT.equals(p)) page = PAGE_RESTRICT_I;
-        rebuild();
+
+        ComposeBridge.loadColorTheme(this);
+        try {
+            getWindow().setBackgroundDrawable(new ColorDrawable(ComposeBridge.paper()));
+        } catch (Throwable ignored) {
+        }
+        tick = ComposeBridge.intState(0);
+        ComposeView cv = new ComposeView(this);
+        cv.setContent(new Function2<Composer, Integer, Unit>() {
+            @Override
+            public Unit invoke(Composer c, Integer x) {
+                compose(c);
+                return Unit.INSTANCE;
+            }
+        });
+        setContentView(cv);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        rebuild();
+        if (tick != null) refresh();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        cancelHold();
     }
 
     @Override
     public void onBackPressed() {
-        if (page == PAGE_CAT_I || page == PAGE_UNCLASSIFIED_I) {
+        cancelHold();
+        if (page == PAGE_GATE_EDIT_I || page == PAGE_CAT_I || page == PAGE_UNCLASSIFIED_I) {
             page = PAGE_RESTRICT_I;
-            rebuild();
+            refresh();
         } else if (page != PAGE_HUB) {
             page = PAGE_HUB;
-            rebuild();
+            refresh();
         } else {
             super.onBackPressed();
         }
     }
 
-    // ------------------------------------------------------------ scaffolding
+    // ---------------------------------------------------------- composition
 
-    private void rebuild() {
-        todayUsageMs = null;
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(SleepUi.BG);
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = SleepUi.dp(this, 20);
-        root.setPadding(pad, pad, pad, pad);
-        scroll.addView(root);
-        setContentView(scroll);
-        switch (page) {
-            case PAGE_FOCUS_I: buildFocusPage(); break;
-            case PAGE_HABIT_I: buildHabitPage(); break;
-            case PAGE_RESTRICT_I: buildRestrictPage(); break;
-            case PAGE_CAT_I: buildCategoryPage(catDetail); break;
-            case PAGE_UNCLASSIFIED_I: buildUnclassifiedPage(); break;
-            default: buildHub(); break;
-        }
+    private void compose(Composer c) {
+        Object scheme = ComposeBridge.colorScheme(c);
+        ComposeBridge.materialTheme(c, scheme, new Function2<Composer, Integer, Unit>() {
+            @Override
+            public Unit invoke(Composer cc, Integer x) {
+                composePage(cc);
+                return Unit.INSTANCE;
+            }
+        });
     }
 
-    private void header(String title, boolean subPage) {
-        if (subPage) {
-            TextView back = SleepUi.tv(this, "‹ 集中と習慣", 14, false, SleepUi.ACCENT);
-            back.setPadding(0, 0, 0, SleepUi.dp(this, 6));
-            back.setOnClickListener(new View.OnClickListener() {
+    private void composePage(Composer c) {
+        tick.getValue();
+        seq = 0;
+        if (page == PAGE_CAT_I || page == PAGE_UNCLASSIFIED_I) {
+            final int cat = page == PAGE_CAT_I ? catDetail : -1;
+            // CategoryDetailScreen brings its own chrome (background, back).
+            g(c, new Runnable() {
                 @Override
-                public void onClick(View v) {
-                    page = (page == PAGE_CAT_I || page == PAGE_UNCLASSIFIED_I)
-                            ? PAGE_RESTRICT_I : PAGE_HUB;
-                    rebuild();
+                public void run() {
+                    ComposeBridge.categoryDetail(c, cat, appEntries(),
+                            fn(new Runnable() {
+                                @Override
+                                public void run() {
+                                    page = PAGE_RESTRICT_I;
+                                    refresh();
+                                }
+                            }),
+                            fn(new Runnable() {
+                                @Override
+                                public void run() {
+                                    syncGuard();
+                                    refresh();
+                                }
+                            }));
                 }
             });
-            root.addView(back);
+        } else {
+            Modifier m = SizeKt.fillMaxSize$default(Modifier.Companion, 0f, 1, null);
+            m = ComposeBridge.bg(m, ComposeBridge.paper());
+            m = ComposeBridge.pad(m, 18f, 30f, 18f, 30f);
+            ScrollState ss = ScrollKt.rememberScrollState(0, c, 0, 0);
+            m = ScrollKt.verticalScroll$default(m, ss, false, null, false, 14, null);
+            ColumnKt.Column(m, Arrangement.INSTANCE.getTop(), Alignment.Companion.getStart(),
+                    new Function3<ColumnScope, Composer, Integer, Unit>() {
+                        @Override
+                        public Unit invoke(ColumnScope scope, Composer cc, Integer x) {
+                            tick.getValue();
+                            composeColumn(cc);
+                            return Unit.INSTANCE;
+                        }
+                    }, c, 0, 0);
         }
-        root.addView(SleepUi.tv(this, title, 24, true));
+        composeDialogs(c);
     }
 
-    private void sectionTitle(String text) {
-        root.addView(SleepUi.divider(this));
-        root.addView(SleepUi.tv(this, text, 18, true));
+    private void composeColumn(Composer c) {
+        switch (page) {
+            case PAGE_FOCUS_I:
+                focusPage(c);
+                break;
+            case PAGE_HABIT_I:
+                habitPage(c);
+                break;
+            case PAGE_RESTRICT_I:
+                restrictPage(c);
+                break;
+            case PAGE_GATE_EDIT_I:
+                gateEditPage(c);
+                break;
+            default:
+                hub(c);
+                break;
+        }
     }
 
-    private void note(String text) {
-        TextView t = SleepUi.tv(this, text, 12, false, SleepUi.MUTED);
-        t.setPadding(0, SleepUi.dp(this, 4), 0, 0);
-        root.addView(t);
+    /** Replace-group wrapper with a positional key (structure is deterministic
+     *  per page/dialog state, so positions are stable across recompositions). */
+    private void g(Composer c, Runnable body) {
+        ComposeBridge.group(c, 0x300000 + (seq++), body);
     }
 
-    /** Label left, value right, whole row clickable. */
-    private TextView[] row(String label, String value, View.OnClickListener onClick) {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setPadding(0, SleepUi.dp(this, 10), 0, SleepUi.dp(this, 10));
-        TextView l = SleepUi.tv(this, label, 15, false);
-        l.setLayoutParams(new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        r.addView(l);
-        TextView v = SleepUi.tv(this, value, 14, false, SleepUi.MUTED);
-        v.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        r.addView(v);
-        if (onClick != null) r.setOnClickListener(onClick);
-        root.addView(r);
-        return new TextView[]{l, v};
+    private void refresh() {
+        todayUsageMs = null;
+        entriesCache = null;
+        if (tick != null) tick.setValue(tick.getValue() + 1);
     }
 
-    private Switch switchRow(String label, boolean checked,
-                             android.widget.CompoundButton.OnCheckedChangeListener listener) {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setPadding(0, SleepUi.dp(this, 8), 0, SleepUi.dp(this, 8));
-        TextView l = SleepUi.tv(this, label, 15, false);
-        l.setLayoutParams(new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        r.addView(l);
-        Switch sw = new Switch(this);
-        sw.setChecked(checked);
-        if (listener != null) sw.setOnCheckedChangeListener(listener);
-        r.addView(sw);
-        root.addView(r);
-        return sw;
+    // ------------------------------------------------------------ primitives
+
+    private static Function0<Unit> fn(final Runnable r) {
+        return new Function0<Unit>() {
+            @Override
+            public Unit invoke() {
+                r.run();
+                return Unit.INSTANCE;
+            }
+        };
     }
 
-    private Button addButton(String label, View.OnClickListener onClick) {
-        Button b = SleepUi.button(this, label);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = SleepUi.dp(this, 12);
-        b.setLayoutParams(lp);
-        b.setOnClickListener(onClick);
-        root.addView(b);
-        return b;
+    private Runnable noop() {
+        return new Runnable() {
+            @Override
+            public void run() {
+            }
+        };
     }
+
+    private void backLink(Composer c, final String label, final Runnable r) {
+        g(c, new Runnable() {
+            @Override
+            public void run() {
+                ComposeBridge.textButton(c, label, ComposeBridge.accent(), fn(r));
+            }
+        });
+    }
+
+    private void title(Composer c, final String t) {
+        g(c, new Runnable() {
+            @Override
+            public void run() {
+                ComposeBridge.text(c, t, 20f, ComposeBridge.ink(), true);
+            }
+        });
+    }
+
+    private void caption(Composer c, final String s) {
+        g(c, new Runnable() {
+            @Override
+            public void run() {
+                ComposeBridge.text(c, s, 12f, ComposeBridge.muted(), false);
+            }
+        });
+    }
+
+    private void section(Composer c, final String s) {
+        g(c, new Runnable() {
+            @Override
+            public void run() {
+                ComposeBridge.section(c, s);
+            }
+        });
+    }
+
+    private void row(Composer c, final String label, final String value, final boolean alert,
+                     final Runnable r) {
+        g(c, new Runnable() {
+            @Override
+            public void run() {
+                ComposeBridge.row(c, label, value, alert, fn(r));
+            }
+        });
+    }
+
+    private void menuRow(Composer c, final String kind, final String title, final String sub,
+                         final Runnable r) {
+        g(c, new Runnable() {
+            @Override
+            public void run() {
+                ComposeBridge.menuRow(c, kind, title, sub, fn(r));
+            }
+        });
+    }
+
+    // ------------------------------------------------------------- utilities
 
     private static String join(List<String> parts, String sep) {
         StringBuilder sb = new StringBuilder();
@@ -209,6 +382,10 @@ public class FocusHabitActivity extends Activity {
     private static int nowMin() {
         Calendar c = Calendar.getInstance();
         return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
     /** Start the guard service when any restriction/gate is active, so edits
@@ -254,529 +431,6 @@ public class FocusHabitActivity extends Activity {
         return "今日 " + Math.max(1, ms / 60_000L) + "分 使用";
     }
 
-    // ------------------------------------------------------------------- hub
-
-    private void buildHub() {
-        header("集中と習慣", false);
-
-        // いまの状態
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundColor(0xFFF3EEE2);
-        int cp = SleepUi.dp(this, 14);
-        card.setPadding(cp, cp, cp, cp);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = SleepUi.dp(this, 14);
-        clp.bottomMargin = SleepUi.dp(this, 6);
-        card.setLayoutParams(clp);
-        card.addView(SleepUi.tv(this, "いまの状態", 13, true, SleepUi.MUTED));
-
-        int[] totals = FocusPrefs.todayFocusTotals(this);
-        String focusLine = "今日の集中 " + totals[0] + "分（" + totals[1] + "セット / 目標 "
-                + FocusPrefs.goalSets(this) + "セット）";
-        card.addView(SleepUi.tv(this, focusLine, 14, false));
-
-        boolean gateOn = HabitPrefs.gateOn(this);
-        String habitLine = "習慣ゲート " + (gateOn ? "ON" : "OFF")
-                + "（組み合わせ " + HabitPrefs.rules(this).size() + "件）";
-        card.addView(SleepUi.tv(this, habitLine, 14, false));
-
-        List<String> active = new ArrayList<>();
-        if (FocusPrefs.nightOn(this)) {
-            List<int[]> wins = FocusPrefs.nightWindows(this);
-            List<String> ws = new ArrayList<>();
-            for (int[] w : wins) ws.add(GateRules.formatMin(w[0]) + "〜" + GateRules.formatMin(w[1]));
-            active.add("時間帯 " + join(ws, "、")
-                    + (FocusPrefs.nightActiveNow(this, nowMin()) ? "（いま制限中）" : ""));
-        }
-        int gateRules = 0;
-        for (GateRules.Rule r : GateRules.load(this)) if (r.enabled) gateRules++;
-        if (gateRules > 0) active.add("前提行動 " + gateRules + "件");
-        int capCount = FocusPrefs.caps(this).size();
-        int catCapCount = FocusPrefs.catCaps(this).size();
-        if (capCount + catCapCount > 0) {
-            active.add("上限 アプリ" + capCount + "件・カテゴリ" + catCapCount + "件");
-        }
-        card.addView(SleepUi.tv(this,
-                "効いている制限: " + (active.isEmpty() ? "なし" : join(active, " ・ ")), 14, false));
-        root.addView(card);
-
-        // group rows
-        row("集中", "ポモドーロ " + FocusPrefs.pomoFocus(this) + "分 ／ 稼いだ時間 "
-                        + (FocusPrefs.earnOn(this) ? "ON" : "OFF") + " ›",
-                new View.OnClickListener() {
-                    @Override public void onClick(View v) { page = PAGE_FOCUS_I; rebuild(); }
-                });
-        row("習慣", "ゲート " + (gateOn ? "ON" : "OFF") + " ・ 運動 "
-                        + HabitPrefs.exercises(this).size() + "件 ›",
-                new View.OnClickListener() {
-                    @Override public void onClick(View v) { page = PAGE_HABIT_I; rebuild(); }
-                });
-        row("制限", restrictionSummary() + " ›",
-                new View.OnClickListener() {
-                    @Override public void onClick(View v) { page = PAGE_RESTRICT_I; rebuild(); }
-                });
-
-        // footer
-        root.addView(SleepUi.divider(this));
-        TextView ft = SleepUi.tv(this, "制限を外すとき", 12, true, SleepUi.MUTED);
-        root.addView(ft);
-        note("制限はこの画面から外せます（ワンタップでは外れません）。"
-                + "制限中の画面では、大きな時刻を長押しするとここを開けます。");
-    }
-
-    private String restrictionSummary() {
-        List<String> parts = new ArrayList<>();
-        if (FocusPrefs.nightOn(this)) {
-            List<int[]> wins = FocusPrefs.nightWindows(this);
-            if (!wins.isEmpty()) {
-                parts.add("時間帯 " + GateRules.formatMin(wins.get(0)[0])
-                        + "〜" + GateRules.formatMin(wins.get(0)[1]));
-            } else {
-                parts.add("時間帯 ON");
-            }
-        } else {
-            parts.add("時間帯 OFF");
-        }
-        int n = 0;
-        for (GateRules.Rule r : GateRules.load(this)) if (r.enabled) n++;
-        parts.add("前提行動 " + n + "件");
-        parts.add("上限 " + (FocusPrefs.caps(this).size() + FocusPrefs.catCaps(this).size()) + "件");
-        return join(parts, " ・ ");
-    }
-
-    // ------------------------------------------------------------- focus page
-
-    private void buildFocusPage() {
-        header("集中", true);
-
-        sectionTitle("ポモドーロ");
-        final int pf = FocusPrefs.pomoFocus(this);
-        final int pb = FocusPrefs.pomoBreak(this);
-        final int pr = FocusPrefs.pomoRound(this);
-        final int pg = FocusPrefs.goalSets(this);
-        row("集中の長さ", pf + "分", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                numberDialog("集中の長さ（分）", pf, 1, 999, new NumberPicked() {
-                    @Override public void picked(int v) {
-                        FocusPrefs.setPomo(FocusHabitActivity.this, v, pb, pr, pg);
-                        rebuild();
-                    }
-                });
-            }
-        });
-        row("休憩", pb + "分", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                numberDialog("休憩（分）", pb, 1, 999, new NumberPicked() {
-                    @Override public void picked(int v) {
-                        FocusPrefs.setPomo(FocusHabitActivity.this, pf, v, pr, pg);
-                        rebuild();
-                    }
-                });
-            }
-        });
-        row("ラウンドのセット数", pr + "セット", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                numberDialog("ラウンドのセット数", pr, 1, 99, new NumberPicked() {
-                    @Override public void picked(int v) {
-                        FocusPrefs.setPomo(FocusHabitActivity.this, pf, pb, v, pg);
-                        rebuild();
-                    }
-                });
-            }
-        });
-        row("1日の目標", pg + "セット", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                numberDialog("1日の目標（セット）", pg, 1, 99, new NumberPicked() {
-                    @Override public void picked(int v) {
-                        FocusPrefs.setPomo(FocusHabitActivity.this, pf, pb, pr, v);
-                        rebuild();
-                    }
-                });
-            }
-        });
-
-        sectionTitle("稼いだ時間");
-        switchRow("使う", FocusPrefs.earnOn(this),
-                new android.widget.CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(android.widget.CompoundButton b, boolean isChecked) {
-                        FocusPrefs.setEarnOn(FocusHabitActivity.this, isChecked);
-                        rebuild();
-                    }
-                });
-        if (FocusPrefs.earnOn(this)) {
-            row("獲得レート", "ポモドーロ 1セット +" + FocusPrefs.earnRate(this) + "分",
-                    new View.OnClickListener() {
-                        @Override public void onClick(View v) {
-                            numberDialog("獲得レート（分）", FocusPrefs.earnRate(
-                                    FocusHabitActivity.this), 5, 25, new NumberPicked() {
-                                @Override public void picked(int v) {
-                                    FocusPrefs.setEarnRate(FocusHabitActivity.this, v);
-                                    rebuild();
-                                }
-                            });
-                        }
-                    });
-            note("今日の獲得 " + FocusPrefs.earnedTodayMin(this) + "分 ・ 使った分 "
-                    + FocusPrefs.poolUsedMinToday(this) + "分 ・ 残高 "
-                    + FocusPrefs.poolRemainingMin(this) + "分");
-        }
-        note("レートは 5〜25分 で変えられます。アプリやカテゴリの上限を超えた分は、"
-                + "稼いだ時間から引かれます。稼いだ時間は その日限りです。");
-
-        sectionTitle("開く前の一呼吸");
-        switchRow("使う", FocusPrefs.breathOn(this),
-                new android.widget.CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(android.widget.CompoundButton b, boolean isChecked) {
-                        FocusPrefs.setBreathOn(FocusHabitActivity.this, isChecked);
-                        rebuild();
-                    }
-                });
-        if (FocusPrefs.breathOn(this)) {
-            row("長さ", FocusPrefs.breathSec(this) + "秒", new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    numberDialog("長さ（秒）", FocusPrefs.breathSec(FocusHabitActivity.this),
-                            1, 120, new NumberPicked() {
-                                @Override public void picked(int v) {
-                                    FocusPrefs.setBreathSec(FocusHabitActivity.this, v);
-                                    rebuild();
-                                }
-                            });
-                }
-            });
-        }
-        note("上限のあるアプリを開くとき、数秒の画面をはさんでから開きます");
-    }
-
-    private interface NumberPicked {
-        void picked(int v);
-    }
-
-    private void numberDialog(String title, int current, final int min, final int max,
-                              final NumberPicked cb) {
-        final EditText in = new EditText(this);
-        in.setInputType(InputType.TYPE_CLASS_NUMBER);
-        in.setText(String.valueOf(current));
-        in.setSelection(in.getText().length());
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setView(in)
-                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        try {
-                            int v = Integer.parseInt(in.getText().toString().trim());
-                            v = Math.max(min, Math.min(max, v));
-                            cb.picked(v);
-                        } catch (NumberFormatException ignored) {
-                            Toast.makeText(FocusHabitActivity.this,
-                                    "数字を入力してください", Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                })
-                .setNegativeButton("キャンセル", null)
-                .show();
-    }
-
-    // ------------------------------------------------------------- habit page
-
-    private void buildHabitPage() {
-        header("習慣", true);
-        note("時間帯の中では、対象のアプリを開く前に、その時間帯の運動がどれか1つ必要です。"
-                + "完了はその時間帯の中（開始60分前から）でやった分だけが効きます。");
-
-        sectionTitle("習慣ゲート");
-        switchRow("ゲートを使う", HabitPrefs.gateOn(this),
-                new android.widget.CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(android.widget.CompoundButton b, boolean isChecked) {
-                        HabitPrefs.setGateOn(FocusHabitActivity.this, isChecked);
-                        syncGuard();
-                        rebuild();
-                    }
-                });
-
-        sectionTitle("運動");
-        final List<HabitPrefs.ExerciseItem> exercises = HabitPrefs.exercises(this);
-        for (final HabitPrefs.ExerciseItem e : exercises) {
-            row(e.name, "編集 ›", new View.OnClickListener() {
-                @Override public void onClick(View v) { editExercise(e, exercises); }
-            });
-        }
-        addButton("＋ 運動を追加", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                HabitPrefs.ExerciseItem e = new HabitPrefs.ExerciseItem(
-                        String.valueOf(System.currentTimeMillis()), "");
-                editExercise(e, exercises);
-            }
-        });
-
-        sectionTitle("組み合わせ（運動 × 時間帯）");
-        final List<HabitPrefs.RuleItem> rules = HabitPrefs.rules(this);
-        if (exercises.isEmpty()) {
-            note("組み合わせには、先に運動の登録が必要です");
-        }
-        for (final HabitPrefs.RuleItem r : rules) {
-            row(HabitPrefs.exerciseName(this, r.exerciseId),
-                    GateRules.formatMin(r.startMin) + "〜" + GateRules.formatMin(r.endMin) + " ›",
-                    new View.OnClickListener() {
-                        @Override public void onClick(View v) { editHabitRule(r, rules, exercises); }
-                    });
-        }
-        if (!exercises.isEmpty()) {
-            addButton("＋ 組み合わせを追加", new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    HabitPrefs.RuleItem r = new HabitPrefs.RuleItem(
-                            String.valueOf(System.currentTimeMillis()),
-                            exercises.get(0).id, 7 * 60, 9 * 60);
-                    editHabitRule(r, rules, exercises);
-                }
-            });
-        }
-
-        sectionTitle("対象カテゴリ");
-        final Set<Integer> cats = HabitPrefs.targetCats(this);
-        List<String> catNames = new ArrayList<>();
-        for (int c : CAT_ORDER) if (cats.contains(c)) catNames.add(GateRules.categoryName(c));
-        row("対象カテゴリ", cats.isEmpty() ? "なし" : join(catNames, "、") + " ›",
-                new View.OnClickListener() {
-                    @Override public void onClick(View v) { pickTargetCats(cats); }
-                });
-
-        sectionTitle("アプリ単位の例外");
-        note("タップで 自動 → 対象 → 対象外 と切り替わります");
-        final Map<String, Boolean> overrides = HabitPrefs.appOverrides(this);
-        List<String> ovPkgs = new ArrayList<>(overrides.keySet());
-        Collections.sort(ovPkgs, new Comparator<String>() {
-            @Override public int compare(String a, String b) {
-                return SleepUi.appLabel(FocusHabitActivity.this, a)
-                        .compareTo(SleepUi.appLabel(FocusHabitActivity.this, b));
-            }
-        });
-        for (final String pkg : ovPkgs) {
-            final boolean in = overrides.get(pkg);
-            row(SleepUi.appLabel(this, pkg), in ? "対象" : "対象外",
-                    new View.OnClickListener() {
-                        @Override public void onClick(View v) {
-                            // 対象 → 対象外 → 自動(削除)
-                            if (in) HabitPrefs.setAppOverride(FocusHabitActivity.this, pkg, Boolean.FALSE);
-                            else HabitPrefs.setAppOverride(FocusHabitActivity.this, pkg, null);
-                            syncGuard();
-                            rebuild();
-                        }
-                    });
-        }
-        addButton("＋ アプリを選ぶ", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                pickApp("例外に加えるアプリ", new AppPicked() {
-                    @Override public void picked(String pkg) {
-                        HabitPrefs.setAppOverride(FocusHabitActivity.this, pkg, Boolean.TRUE);
-                        syncGuard();
-                        rebuild();
-                    }
-                });
-            }
-        });
-    }
-
-    private void editExercise(final HabitPrefs.ExerciseItem e,
-                              final List<HabitPrefs.ExerciseItem> exercises) {
-        final boolean isNew = e.name.isEmpty() && !containsExercise(exercises, e.id);
-        final EditText in = new EditText(this);
-        in.setHint("運動の名前（例: 風呂）");
-        in.setText(e.name);
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle(isNew ? "運動を追加" : "運動を編集");
-        b.setView(in);
-        b.setPositiveButton("保存", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface d, int w) {
-                String name = in.getText().toString().trim();
-                if (name.isEmpty()) {
-                    Toast.makeText(FocusHabitActivity.this,
-                            "名前を入力してください", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                e.name = name;
-                List<HabitPrefs.ExerciseItem> list = HabitPrefs.exercises(FocusHabitActivity.this);
-                boolean found = false;
-                for (int i = 0; i < list.size(); i++) {
-                    if (list.get(i).id.equals(e.id)) { list.set(i, e); found = true; }
-                }
-                if (!found) list.add(e);
-                HabitPrefs.saveExercises(FocusHabitActivity.this, list);
-                rebuild();
-            }
-        });
-        b.setNegativeButton("キャンセル", null);
-        if (!isNew) {
-            b.setNeutralButton("削除", new DialogInterface.OnClickListener() {
-                @Override
-                public void onClick(DialogInterface d, int w) {
-                    new AlertDialog.Builder(FocusHabitActivity.this)
-                            .setMessage("「" + e.name + "」を削除します。"
-                                    + "この運動を使う組み合わせも削除されます。")
-                            .setPositiveButton("削除", new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface d2, int w2) {
-                                    HabitPrefs.deleteExercise(FocusHabitActivity.this, e.id);
-                                    syncGuard();
-                                    rebuild();
-                                }
-                            })
-                            .setNegativeButton("キャンセル", null)
-                            .show();
-                }
-            });
-        }
-        b.show();
-    }
-
-    private static boolean containsExercise(List<HabitPrefs.ExerciseItem> list, String id) {
-        for (HabitPrefs.ExerciseItem e : list) if (e.id.equals(id)) return true;
-        return false;
-    }
-
-    private void editHabitRule(final HabitPrefs.RuleItem r,
-                               final List<HabitPrefs.RuleItem> rules,
-                               final List<HabitPrefs.ExerciseItem> exercises) {
-        final boolean isNew = !containsRule(rules, r.id);
-        LinearLayout form = new LinearLayout(this);
-        form.setOrientation(LinearLayout.VERTICAL);
-        int pad = SleepUi.dp(this, 20);
-        form.setPadding(pad, pad, pad, 0);
-
-        final Button exBtn = new Button(this);
-        exBtn.setText("運動: " + HabitPrefs.exerciseName(this, r.exerciseId));
-        exBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                String[] names = new String[exercises.size()];
-                int cur = 0;
-                for (int i = 0; i < exercises.size(); i++) {
-                    names[i] = exercises.get(i).name;
-                    if (exercises.get(i).id.equals(r.exerciseId)) cur = i;
-                }
-                new AlertDialog.Builder(FocusHabitActivity.this)
-                        .setTitle("運動を選ぶ")
-                        .setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d, int w) {
-                                r.exerciseId = exercises.get(w).id;
-                                exBtn.setText("運動: " + exercises.get(w).name);
-                                d.dismiss();
-                            }
-                        })
-                        .show();
-            }
-        });
-        form.addView(exBtn);
-
-        final Button startBtn = new Button(this);
-        startBtn.setText("開始時刻: " + GateRules.formatMin(r.startMin));
-        startBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                new TimePickerDialog(FocusHabitActivity.this,
-                        new TimePickerDialog.OnTimeSetListener() {
-                            @Override
-                            public void onTimeSet(TimePicker view, int h, int m) {
-                                r.startMin = h * 60 + m;
-                                startBtn.setText("開始時刻: " + GateRules.formatMin(r.startMin));
-                            }
-                        }, r.startMin / 60, r.startMin % 60, true).show();
-            }
-        });
-        form.addView(startBtn);
-
-        final Button endBtn = new Button(this);
-        endBtn.setText("終了時刻: " + GateRules.formatMin(r.endMin));
-        endBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                new TimePickerDialog(FocusHabitActivity.this,
-                        new TimePickerDialog.OnTimeSetListener() {
-                            @Override
-                            public void onTimeSet(TimePicker view, int h, int m) {
-                                r.endMin = h * 60 + m;
-                                endBtn.setText("終了時刻: " + GateRules.formatMin(r.endMin));
-                            }
-                        }, r.endMin / 60, r.endMin % 60, true).show();
-            }
-        });
-        form.addView(endBtn);
-
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle(isNew ? "組み合わせを追加" : "組み合わせを編集");
-        b.setView(form);
-        b.setPositiveButton("保存", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface d, int w) {
-                List<HabitPrefs.RuleItem> list = HabitPrefs.rules(FocusHabitActivity.this);
-                boolean found = false;
-                for (int i = 0; i < list.size(); i++) {
-                    if (list.get(i).id.equals(r.id)) { list.set(i, r); found = true; }
-                }
-                if (!found) list.add(r);
-                HabitPrefs.saveRules(FocusHabitActivity.this, list);
-                syncGuard();
-                rebuild();
-            }
-        });
-        b.setNegativeButton("キャンセル", null);
-        if (!isNew) {
-            b.setNeutralButton("削除", new DialogInterface.OnClickListener() {
-                @Override
-                public void onClick(DialogInterface d, int w) {
-                    HabitPrefs.deleteRule(FocusHabitActivity.this, r.id);
-                    syncGuard();
-                    rebuild();
-                }
-            });
-        }
-        b.show();
-    }
-
-    private static boolean containsRule(List<HabitPrefs.RuleItem> list, String id) {
-        for (HabitPrefs.RuleItem r : list) if (r.id.equals(id)) return true;
-        return false;
-    }
-
-    private void pickTargetCats(final Set<Integer> current) {
-        String[] names = new String[CAT_ORDER.length];
-        boolean[] checked = new boolean[CAT_ORDER.length];
-        for (int i = 0; i < CAT_ORDER.length; i++) {
-            names[i] = GateRules.categoryName(CAT_ORDER[i]);
-            checked[i] = current.contains(CAT_ORDER[i]);
-        }
-        final Set<Integer> work = new HashSet<>(current);
-        new AlertDialog.Builder(this)
-                .setTitle("対象カテゴリ")
-                .setMultiChoiceItems(names, checked, new DialogInterface.OnMultiChoiceClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which, boolean isChecked) {
-                        if (isChecked) work.add(CAT_ORDER[which]);
-                        else work.remove(CAT_ORDER[which]);
-                    }
-                })
-                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        HabitPrefs.setTargetCats(FocusHabitActivity.this, work);
-                        syncGuard();
-                        rebuild();
-                    }
-                })
-                .setNegativeButton("キャンセル", null)
-                .show();
-    }
-
-    // ------------------------------------------------------------ app picking
-
-    private interface AppPicked {
-        void picked(String pkg);
-    }
-
     /** Launchable apps (deduped by package, sorted by label), excluding self. */
     private List<String[]> launchableApps() {
         PackageManager pm = getPackageManager();
@@ -793,65 +447,805 @@ public class FocusHabitActivity extends Activity {
             out.add(new String[]{e.getKey(), e.getValue()});
         }
         Collections.sort(out, new Comparator<String[]>() {
-            @Override public int compare(String[] a, String[] b) { return a[1].compareTo(b[1]); }
+            @Override
+            public int compare(String[] a, String[] b) {
+                return a[1].compareTo(b[1]);
+            }
         });
         return out;
     }
 
-    private void pickApp(String title, final AppPicked cb) {
-        final List<String[]> apps = launchableApps();
-        String[] labels = new String[apps.size()];
-        for (int i = 0; i < apps.size(); i++) labels[i] = apps.get(i)[1];
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setItems(labels, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        cb.picked(apps.get(w)[0]);
-                    }
-                })
-                .setNegativeButton("キャンセル", null)
-                .show();
+    /** Base AppEntry objects (real icon bitmaps) for the FocusUiKt dialogs
+     *  and CategoryDetailScreen, built reflectively. */
+    private List<Object> appEntries() {
+        if (entriesCache != null) return entriesCache;
+        List<Object> out = new ArrayList<>();
+        try {
+            Constructor<?> ctor = Class.forName("com.qnaiv.folddesktop.AppEntry")
+                    .getConstructor(String.class, String.class, Bitmap.class, int.class);
+            PackageManager pm = getPackageManager();
+            for (String[] a : launchableApps()) {
+                int cat = -1;
+                try {
+                    ApplicationInfo ai = pm.getApplicationInfo(a[0], 0);
+                    cat = ai.category;
+                } catch (Throwable ignored) {
+                }
+                out.add(ctor.newInstance(a[0], a[1], iconBitmap(pm, a[0]), cat));
+            }
+        } catch (Throwable ignored) {
+        }
+        entriesCache = out;
+        return out;
     }
 
-    private void pickAppsMulti(String title, final Set<String> selected,
-                               final AppPicked onDone) {
-        final List<String[]> apps = launchableApps();
-        String[] labels = new String[apps.size()];
-        boolean[] checked = new boolean[apps.size()];
-        for (int i = 0; i < apps.size(); i++) {
-            labels[i] = apps.get(i)[1];
-            checked[i] = selected.contains(apps.get(i)[0]);
+    private Bitmap iconBitmap(PackageManager pm, String pkg) {
+        try {
+            Drawable d = pm.getApplicationIcon(pkg);
+            Bitmap b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(b);
+            d.setBounds(0, 0, 96, 96);
+            d.draw(canvas);
+            return b;
+        } catch (Throwable t) {
+            return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
         }
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMultiChoiceItems(labels, checked, new DialogInterface.OnMultiChoiceClickListener() {
+    }
+
+    // -------------------------------------------------- base object helpers
+
+    private static Class<?> exerciseCls;
+    private static Class<?> habitRuleCls;
+
+    private static Class<?> exerciseCls() {
+        if (exerciseCls == null) {
+            try {
+                exerciseCls = Class.forName("com.qnaiv.folddesktop.Exercise");
+            } catch (Throwable t) {
+                throw new RuntimeException(t);
+            }
+        }
+        return exerciseCls;
+    }
+
+    private static Class<?> habitRuleCls() {
+        if (habitRuleCls == null) {
+            try {
+                habitRuleCls = Class.forName("com.qnaiv.folddesktop.HabitRule");
+            } catch (Throwable t) {
+                throw new RuntimeException(t);
+        }
+        }
+        return habitRuleCls;
+    }
+
+    private static Object newExercise(String id, String name) {
+        try {
+            return exerciseCls().getConstructor(String.class, String.class)
+                    .newInstance(id, name);
+        } catch (Throwable t) {
+            throw new RuntimeException(t);
+        }
+    }
+
+    private static Object newHabitRule(String id, String exerciseId, int startMin, int endMin) {
+        try {
+            return habitRuleCls()
+                    .getConstructor(String.class, String.class, int.class, int.class)
+                    .newInstance(id, exerciseId, startMin, endMin);
+        } catch (Throwable t) {
+            throw new RuntimeException(t);
+        }
+    }
+
+    private static Object get(Object target, String getter) {
+        try {
+            Method m = target.getClass().getMethod(getter);
+            return m.invoke(target);
+        } catch (Throwable t) {
+            throw new RuntimeException(t);
+        }
+    }
+
+    // -------------------------------------------------------- dialog control
+
+    private void openPreset(String title, List<Integer> options, int current, String unit,
+                            Function1<Integer, Unit> cb) {
+        dlg = DLG_PRESET;
+        dlgTitle = title;
+        dlgOptions = options;
+        dlgValue = current;
+        dlgUnit = unit;
+        dlgOnInt = cb;
+        refresh();
+    }
+
+    private void openStepper(String title, int current, String unit, int min, int max,
+                             Function1<Integer, Unit> cb) {
+        dlg = DLG_STEPPER;
+        dlgTitle = title;
+        dlgValue = current;
+        dlgUnit = unit;
+        dlgMin = min;
+        dlgMax = max;
+        dlgOnInt = cb;
+        refresh();
+    }
+
+    private void openTime(String title, int current, Function1<Integer, Unit> cb) {
+        dlg = DLG_TIME;
+        dlgTitle = title;
+        dlgValue = current;
+        dlgOnInt = cb;
+        refresh();
+    }
+
+    private void openAppPick(Function1<String, Unit> cb) {
+        dlg = DLG_APP_PICK;
+        dlgOnStr = cb;
+        refresh();
+    }
+
+    private void composeDialogs(Composer c) {
+        if (dlg == DLG_NONE) return;
+        final Function0<Unit> dismiss = fn(new Runnable() {
+            @Override
+            public void run() {
+                Runnable a = dlgOnDismissAction;
+                dlgOnDismissAction = null;
+                dlg = DLG_NONE;
+                if (a != null) a.run();
+                refresh();
+            }
+        });
+        switch (dlg) {
+            case DLG_PRESET:
+                g(c, new Runnable() {
                     @Override
-                    public void onClick(DialogInterface d, int which, boolean isChecked) {
-                        String pkg = apps.get(which)[0];
-                        if (isChecked) selected.add(pkg);
-                        else selected.remove(pkg);
+                    public void run() {
+                        ComposeBridge.dialog(c, "PresetDialog",
+                                new Class<?>[]{String.class, List.class, int.class, String.class,
+                                        Function1.class, Function0.class},
+                                dlgTitle, dlgOptions, dlgValue, dlgUnit,
+                                new Function1<Integer, Unit>() {
+                                    @Override
+                                    public Unit invoke(Integer v) {
+                                        Function1<Integer, Unit> cb = dlgOnInt;
+                                        dlg = DLG_NONE;
+                                        if (cb != null) cb.invoke(v);
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                }, dismiss);
                     }
-                })
-                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                });
+                break;
+            case DLG_STEPPER:
+                g(c, new Runnable() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
-                        onDone.picked(null);
+                    public void run() {
+                        ComposeBridge.dialog(c, "StepperDialog",
+                                new Class<?>[]{String.class, int.class, String.class, int.class,
+                                        int.class, Function1.class, Function0.class},
+                                dlgTitle, dlgValue, dlgUnit, dlgMin, dlgMax,
+                                new Function1<Integer, Unit>() {
+                                    @Override
+                                    public Unit invoke(Integer v) {
+                                        Function1<Integer, Unit> cb = dlgOnInt;
+                                        dlg = DLG_NONE;
+                                        if (cb != null) cb.invoke(v);
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                }, dismiss);
                     }
-                })
-                .setNegativeButton("キャンセル", null)
-                .show();
+                });
+                break;
+            case DLG_TIME:
+                g(c, new Runnable() {
+                    @Override
+                    public void run() {
+                        ComposeBridge.dialog(c, "TimePickDialog",
+                                new Class<?>[]{String.class, int.class,
+                                        Function1.class, Function0.class},
+                                dlgTitle, dlgValue,
+                                new Function1<Integer, Unit>() {
+                                    @Override
+                                    public Unit invoke(Integer v) {
+                                        Function1<Integer, Unit> cb = dlgOnInt;
+                                        dlg = DLG_NONE;
+                                        if (cb != null) cb.invoke(v);
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                }, dismiss);
+                    }
+                });
+                break;
+            case DLG_EXERCISE:
+                g(c, new Runnable() {
+                    @Override
+                    public void run() {
+                        ComposeBridge.dialog(c, "ExerciseEditDialog",
+                                new Class<?>[]{exerciseCls(), Function1.class,
+                                        Function0.class, Function0.class},
+                                dlgObj,
+                                new Function1<Object, Unit>() {
+                                    @Override
+                                    public Unit invoke(Object saved) {
+                                        Function1<Object, Unit> cb = dlgOnObj;
+                                        dlg = DLG_NONE;
+                                        if (cb != null) cb.invoke(saved);
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                },
+                                dlgOnDelete == null ? null : new Function0<Unit>() {
+                                    @Override
+                                    public Unit invoke() {
+                                        Function0<Unit> d = dlgOnDelete;
+                                        dlg = DLG_NONE;
+                                        if (d != null) d.invoke();
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                }, dismiss);
+                    }
+                });
+                break;
+            case DLG_HABIT_RULE:
+                g(c, new Runnable() {
+                    @Override
+                    public void run() {
+                        ComposeBridge.dialog(c, "RuleEditDialog",
+                                new Class<?>[]{List.class, habitRuleCls(), Function1.class,
+                                        Function0.class, Function0.class},
+                                dlgList, dlgObj,
+                                new Function1<Object, Unit>() {
+                                    @Override
+                                    public Unit invoke(Object saved) {
+                                        Function1<Object, Unit> cb = dlgOnObj;
+                                        dlg = DLG_NONE;
+                                        if (cb != null) cb.invoke(saved);
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                },
+                                dlgOnDelete == null ? null : new Function0<Unit>() {
+                                    @Override
+                                    public Unit invoke() {
+                                        Function0<Unit> d = dlgOnDelete;
+                                        dlg = DLG_NONE;
+                                        if (d != null) d.invoke();
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                }, dismiss);
+                    }
+                });
+                break;
+            case DLG_CAP:
+                g(c, new Runnable() {
+                    @Override
+                    public void run() {
+                        ComposeBridge.dialog(c, "CapPresetDialog",
+                                new Class<?>[]{String.class, Integer.class,
+                                        Function1.class, Function0.class},
+                                dlgTitle, dlgBoxed,
+                                new Function1<Integer, Unit>() {
+                                    @Override
+                                    public Unit invoke(Integer v) {
+                                        Function1<Integer, Unit> cb = dlgOnInt;
+                                        dlg = DLG_NONE;
+                                        if (cb != null) cb.invoke(v);
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                }, dismiss);
+                    }
+                });
+                break;
+            case DLG_ALLOWED:
+                g(c, new Runnable() {
+                    @Override
+                    public void run() {
+                        ComposeBridge.dialog(c, "AllowedAppsDialog",
+                                new Class<?>[]{List.class, List.class,
+                                        Function1.class, Function0.class},
+                                appEntries(), dlgStrList,
+                                new Function1<String, Unit>() {
+                                    @Override
+                                    public Unit invoke(String pkg) {
+                                        if (dlgStrList.contains(pkg)) dlgStrList.remove(pkg);
+                                        else dlgStrList.add(pkg);
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                }, dismiss);
+                    }
+                });
+                break;
+            case DLG_APP_PICK:
+                g(c, new Runnable() {
+                    @Override
+                    public void run() {
+                        ComposeBridge.dialog(c, "CapAppPickDialog",
+                                new Class<?>[]{List.class, Function1.class, Function0.class},
+                                appEntries(),
+                                new Function1<String, Unit>() {
+                                    @Override
+                                    public Unit invoke(String pkg) {
+                                        Function1<String, Unit> cb = dlgOnStr;
+                                        dlg = DLG_NONE;
+                                        if (cb != null) cb.invoke(pkg);
+                                        refresh();
+                                        return Unit.INSTANCE;
+                                    }
+                                }, dismiss);
+                    }
+                });
+                break;
+            default:
+                break;
+        }
+    }
+
+    // ------------------------------------------------------------------- hub
+
+    private void hub(Composer c) {
+        backLink(c, "‹ 設定", new Runnable() {
+            @Override
+            public void run() {
+                finish();
+            }
+        });
+        title(c, "集中と習慣");
+
+        section(c, "いまの状態");
+        int[] totals = FocusPrefs.todayFocusTotals(this);
+        row(c, "集中", "今日 " + totals[0] + "分（" + totals[1] + " / "
+                        + FocusPrefs.goalSets(this) + "セット）", false,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        page = PAGE_FOCUS_I;
+                        refresh();
+                    }
+                });
+        boolean gateOn = HabitPrefs.gateOn(this);
+        row(c, "習慣（習慣ゲート）", gateOn ? "入" : "切", gateOn,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        page = PAGE_HABIT_I;
+                        refresh();
+                    }
+                });
+        row(c, "制限", hubRestrictionValue(), hubRestrictionAlert(),
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        page = PAGE_RESTRICT_I;
+                        refresh();
+                    }
+                });
+
+        section(c, "設定");
+        menuRow(c, "focus", "集中",
+                "ポモドーロ（" + FocusPrefs.pomoFocus(this) + "分）と、ポモドーロで貯めた時間",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        page = PAGE_FOCUS_I;
+                        refresh();
+                    }
+                });
+        menuRow(c, "display", "習慣", "習慣の行動をすると開ける制限（習慣ゲート）",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        page = PAGE_HABIT_I;
+                        refresh();
+                    }
+                });
+        menuRow(c, "display", "制限", "時間帯 ・ チェックで解除 ・ 1日の上限",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        page = PAGE_RESTRICT_I;
+                        refresh();
+                    }
+                });
+
+        section(c, "制限を外すとき");
+        caption(c, "制限はこの画面から外せます（ワンタップでは外れません）。"
+                + "制限中の画面では、大きな時刻を長押しするとここを開けます。");
+    }
+
+    private boolean hubRestrictionAlert() {
+        if (FocusPrefs.nightOn(this) && FocusPrefs.nightActiveNow(this, nowMin())) return true;
+        long now = System.currentTimeMillis();
+        for (GateRules.Rule r : GateRules.load(this)) {
+            if (!r.enabled) continue;
+            long ws = GateRules.activeWindowStart(r, now);
+            if (ws > 0 && !GateRules.isReleased(this, r.id, ws)) return true;
+        }
+        return false;
+    }
+
+    private String hubRestrictionValue() {
+        List<String> parts = new ArrayList<>();
+        if (FocusPrefs.nightOn(this)) {
+            List<int[]> wins = FocusPrefs.nightWindows(this);
+            if (!wins.isEmpty()) {
+                parts.add(GateRules.formatMin(wins.get(0)[0]) + "〜"
+                        + GateRules.formatMin(wins.get(0)[1]));
+            } else {
+                parts.add("時間帯 入");
+            }
+            if (FocusPrefs.nightActiveNow(this, nowMin())) parts.add("いま制限中");
+        }
+        long now = System.currentTimeMillis();
+        int gateN = 0;
+        boolean gateActive = false;
+        for (GateRules.Rule r : GateRules.load(this)) {
+            if (!r.enabled) continue;
+            gateN++;
+            long ws = GateRules.activeWindowStart(r, now);
+            if (ws > 0 && !GateRules.isReleased(this, r.id, ws)) gateActive = true;
+        }
+        if (gateActive) parts.add("チェック待ち");
+        else if (gateN > 0) parts.add("チェックで解除 " + gateN + "件");
+        int caps = FocusPrefs.caps(this).size() + FocusPrefs.catCaps(this).size();
+        if (caps > 0) parts.add("ほか上限 " + caps + "件");
+        return parts.isEmpty() ? "なし" : join(parts, " ・ ");
+    }
+
+    // ------------------------------------------------------------- focus page
+
+    private void focusPage(Composer c) {
+        backLink(c, "‹ 集中と習慣", new Runnable() {
+            @Override
+            public void run() {
+                page = PAGE_HUB;
+                refresh();
+            }
+        });
+        title(c, "集中");
+
+        section(c, "ポモドーロ");
+        final int pf = FocusPrefs.pomoFocus(this);
+        final int pb = FocusPrefs.pomoBreak(this);
+        final int pr = FocusPrefs.pomoRound(this);
+        final int pg = FocusPrefs.goalSets(this);
+        row(c, "集中の長さ", pf + "分", false, new Runnable() {
+            @Override
+            public void run() {
+                openPreset("集中の長さ", Arrays.asList(15, 25, 35, 45, 60), pf, "分",
+                        new Function1<Integer, Unit>() {
+                            @Override
+                            public Unit invoke(Integer v) {
+                                FocusPrefs.setPomo(FocusHabitActivity.this, v, pb, pr, pg);
+                                return Unit.INSTANCE;
+                            }
+                        });
+            }
+        });
+        row(c, "休憩", pb + "分", false, new Runnable() {
+            @Override
+            public void run() {
+                openPreset("休憩", Arrays.asList(5, 10, 15), pb, "分",
+                        new Function1<Integer, Unit>() {
+                            @Override
+                            public Unit invoke(Integer v) {
+                                FocusPrefs.setPomo(FocusHabitActivity.this, pf, v, pr, pg);
+                                return Unit.INSTANCE;
+                            }
+                        });
+            }
+        });
+        row(c, "1ラウンドのセット数", pr + "セット", false, new Runnable() {
+            @Override
+            public void run() {
+                openPreset("1ラウンドのセット数", Arrays.asList(2, 3, 4, 5, 6), pr, "セット",
+                        new Function1<Integer, Unit>() {
+                            @Override
+                            public Unit invoke(Integer v) {
+                                FocusPrefs.setPomo(FocusHabitActivity.this, pf, pb, v, pg);
+                                return Unit.INSTANCE;
+                            }
+                        });
+            }
+        });
+        row(c, "1日の目標", pg + "セット", false, new Runnable() {
+            @Override
+            public void run() {
+                openStepper("1日の目標", pg, "セット", 1, 16,
+                        new Function1<Integer, Unit>() {
+                            @Override
+                            public Unit invoke(Integer v) {
+                                FocusPrefs.setPomo(FocusHabitActivity.this, pf, pb, pr, v);
+                                return Unit.INSTANCE;
+                            }
+                        });
+            }
+        });
+
+        section(c, "ポモドーロで貯めた時間");
+        caption(c, "上限を超えた分はここから引かれます（その日限り）");
+        final boolean earnOn = FocusPrefs.earnOn(this);
+        row(c, "ポモドーロで貯めた時間を使う", earnOn ? "入" : "切", earnOn, new Runnable() {
+            @Override
+            public void run() {
+                FocusPrefs.setEarnOn(FocusHabitActivity.this, !earnOn);
+                refresh();
+            }
+        });
+        if (earnOn) {
+            row(c, "1セットでもらえる時間", "+" + FocusPrefs.earnRate(this) + "分", false,
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            openPreset("1セットでもらえる時間",
+                                    Arrays.asList(5, 10, 15, 20, 25),
+                                    FocusPrefs.earnRate(FocusHabitActivity.this), "分",
+                                    new Function1<Integer, Unit>() {
+                                        @Override
+                                        public Unit invoke(Integer v) {
+                                            FocusPrefs.setEarnRate(FocusHabitActivity.this, v);
+                                            return Unit.INSTANCE;
+                                        }
+                                    });
+                        }
+                    });
+            row(c, "今日の残り", FocusPrefs.poolRemainingMin(this) + "分", false, noop());
+            caption(c, "獲得 " + FocusPrefs.earnedTodayMin(this) + "分 ・ 使った分 "
+                    + FocusPrefs.poolUsedMinToday(this) + "分");
+        }
+
+        section(c, "開く前のひと呼吸");
+        caption(c, "上限のあるアプリを開く前に、数秒の画面をはさみます");
+        final boolean breathOn = FocusPrefs.breathOn(this);
+        row(c, "開く前のひと呼吸を使う", breathOn ? "入" : "切", breathOn, new Runnable() {
+            @Override
+            public void run() {
+                FocusPrefs.setBreathOn(FocusHabitActivity.this, !breathOn);
+                refresh();
+            }
+        });
+        if (breathOn) {
+            row(c, "長さ", FocusPrefs.breathSec(this) + "秒", false, new Runnable() {
+                @Override
+                public void run() {
+                    openPreset("ひと呼吸の長さ", Arrays.asList(3, 6, 10),
+                            FocusPrefs.breathSec(FocusHabitActivity.this), "秒",
+                            new Function1<Integer, Unit>() {
+                                @Override
+                                public Unit invoke(Integer v) {
+                                    FocusPrefs.setBreathSec(FocusHabitActivity.this, v);
+                                    return Unit.INSTANCE;
+                                }
+                            });
+                }
+            });
+        }
+    }
+
+    // ------------------------------------------------------------- habit page
+
+    private void habitPage(Composer c) {
+        backLink(c, "‹ 集中と習慣", new Runnable() {
+            @Override
+            public void run() {
+                page = PAGE_HUB;
+                refresh();
+            }
+        });
+        title(c, "習慣");
+
+        section(c, "習慣ゲート");
+        caption(c, "時間帯のあいだ、習慣の行動を1つやらないと対象アプリが開けません。"
+                + "やった分は習慣として記録されます");
+        final boolean gateOn = HabitPrefs.gateOn(this);
+        row(c, "習慣ゲートを使う", gateOn ? "入" : "切", gateOn, new Runnable() {
+            @Override
+            public void run() {
+                HabitPrefs.setGateOn(FocusHabitActivity.this, !gateOn);
+                syncGuard();
+                refresh();
+            }
+        });
+
+        section(c, "運動");
+        final List<HabitPrefs.ExerciseItem> exercises = HabitPrefs.exercises(this);
+        for (final HabitPrefs.ExerciseItem e : exercises) {
+            row(c, e.name, "編集", false, new Runnable() {
+                @Override
+                public void run() {
+                    openExerciseDialog(e);
+                }
+            });
+        }
+        row(c, "＋ 運動を追加", "", false, new Runnable() {
+            @Override
+            public void run() {
+                openExerciseDialog(null);
+            }
+        });
+
+        section(c, "時間帯ごとの運動");
+        caption(c, "この時間帯に必要な行動です。開始60分前から、"
+                + "その時間帯の中でやった分だけが効きます");
+        final List<HabitPrefs.RuleItem> rules = HabitPrefs.rules(this);
+        if (exercises.isEmpty()) {
+            caption(c, "時間帯ごとの運動には、先に運動の登録が必要です");
+        }
+        for (final HabitPrefs.RuleItem r : rules) {
+            row(c, HabitPrefs.exerciseName(this, r.exerciseId),
+                    GateRules.formatMin(r.startMin) + "〜" + GateRules.formatMin(r.endMin),
+                    false, new Runnable() {
+                        @Override
+                        public void run() {
+                            openRuleDialog(r);
+                        }
+                    });
+        }
+        if (!exercises.isEmpty()) {
+            row(c, "＋ 時間帯ごとの運動を追加", "", false, new Runnable() {
+                @Override
+                public void run() {
+                    openRuleDialog(null);
+                }
+            });
+        }
+
+        section(c, "習慣ゲートの対象カテゴリ");
+        final Set<Integer> cats = HabitPrefs.targetCats(this);
+        for (final int cat : CAT_ORDER) {
+            final boolean in = cats.contains(cat);
+            row(c, GateRules.categoryName(cat), in ? "対象" : "対象外", in, new Runnable() {
+                @Override
+                public void run() {
+                    Set<Integer> s = new HashSet<>(HabitPrefs.targetCats(FocusHabitActivity.this));
+                    if (s.contains(cat)) s.remove(cat);
+                    else s.add(cat);
+                    HabitPrefs.setTargetCats(FocusHabitActivity.this, s);
+                    syncGuard();
+                    refresh();
+                }
+            });
+        }
+
+        section(c, "例外にするアプリ");
+        caption(c, "タップで 自動 → 対象 → 対象外 と切り替わります");
+        Map<String, Boolean> overrides = HabitPrefs.appOverrides(this);
+        List<String> ovPkgs = new ArrayList<>(overrides.keySet());
+        Collections.sort(ovPkgs, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return SleepUi.appLabel(FocusHabitActivity.this, a)
+                        .compareTo(SleepUi.appLabel(FocusHabitActivity.this, b));
+            }
+        });
+        for (final String pkg : ovPkgs) {
+            final boolean in = overrides.get(pkg);
+            row(c, SleepUi.appLabel(this, pkg), in ? "対象" : "対象外", in, new Runnable() {
+                @Override
+                public void run() {
+                    // 対象 → 対象外 → 自動(削除)
+                    if (in) HabitPrefs.setAppOverride(FocusHabitActivity.this, pkg, Boolean.FALSE);
+                    else HabitPrefs.setAppOverride(FocusHabitActivity.this, pkg, null);
+                    syncGuard();
+                    refresh();
+                }
+            });
+        }
+        row(c, "＋ アプリを選ぶ", "", false, new Runnable() {
+            @Override
+            public void run() {
+                openAppPick(new Function1<String, Unit>() {
+                    @Override
+                    public Unit invoke(String pkg) {
+                        HabitPrefs.setAppOverride(FocusHabitActivity.this, pkg, Boolean.TRUE);
+                        syncGuard();
+                        return Unit.INSTANCE;
+                    }
+                });
+            }
+        });
+    }
+
+    private void openExerciseDialog(final HabitPrefs.ExerciseItem item) {
+        dlg = DLG_EXERCISE;
+        dlgObj = item == null ? null : newExercise(item.id, item.name);
+        dlgOnObj = new Function1<Object, Unit>() {
+            @Override
+            public Unit invoke(Object saved) {
+                String id = (String) get(saved, "getId");
+                String name = (String) get(saved, "getName");
+                List<HabitPrefs.ExerciseItem> list = HabitPrefs.exercises(FocusHabitActivity.this);
+                boolean found = false;
+                for (int i = 0; i < list.size(); i++) {
+                    if (list.get(i).id.equals(id)) {
+                        list.get(i).name = name;
+                        found = true;
+                    }
+                }
+                if (!found) list.add(new HabitPrefs.ExerciseItem(id, name));
+                HabitPrefs.saveExercises(FocusHabitActivity.this, list);
+                return Unit.INSTANCE;
+            }
+        };
+        dlgOnDelete = item == null ? null : fn(new Runnable() {
+            @Override
+            public void run() {
+                HabitPrefs.deleteExercise(FocusHabitActivity.this, item.id);
+                syncGuard();
+            }
+        });
+        refresh();
+    }
+
+    private void openRuleDialog(final HabitPrefs.RuleItem item) {
+        dlg = DLG_HABIT_RULE;
+        List<Object> exs = new ArrayList<>();
+        for (HabitPrefs.ExerciseItem e : HabitPrefs.exercises(this)) {
+            exs.add(newExercise(e.id, e.name));
+        }
+        dlgList = exs;
+        dlgObj = item == null ? null
+                : newHabitRule(item.id, item.exerciseId, item.startMin, item.endMin);
+        dlgOnObj = new Function1<Object, Unit>() {
+            @Override
+            public Unit invoke(Object saved) {
+                String id = (String) get(saved, "getId");
+                String exId = (String) get(saved, "getExerciseId");
+                int s = (Integer) get(saved, "getStartMin");
+                int e = (Integer) get(saved, "getEndMin");
+                List<HabitPrefs.RuleItem> list = HabitPrefs.rules(FocusHabitActivity.this);
+                boolean found = false;
+                for (int i = 0; i < list.size(); i++) {
+                    if (list.get(i).id.equals(id)) {
+                        HabitPrefs.RuleItem r = list.get(i);
+                        r.exerciseId = exId;
+                        r.startMin = s;
+                        r.endMin = e;
+                        found = true;
+                    }
+                }
+                if (!found) list.add(new HabitPrefs.RuleItem(id, exId, s, e));
+                HabitPrefs.saveRules(FocusHabitActivity.this, list);
+                syncGuard();
+                return Unit.INSTANCE;
+            }
+        };
+        dlgOnDelete = item == null ? null : fn(new Runnable() {
+            @Override
+            public void run() {
+                HabitPrefs.deleteRule(FocusHabitActivity.this, item.id);
+                syncGuard();
+            }
+        });
+        refresh();
     }
 
     // ---------------------------------------------------------- restrict page
 
-    private void buildRestrictPage() {
-        header("制限", true);
-        sectionNight();
-        sectionGates();
-        sectionCaps();
-        addButton("使用状況の分析を開く", new View.OnClickListener() {
-            @Override public void onClick(View v) {
+    private void restrictPage(Composer c) {
+        backLink(c, "‹ 集中と習慣", new Runnable() {
+            @Override
+            public void run() {
+                page = PAGE_HUB;
+                refresh();
+            }
+        });
+        title(c, "制限");
+        sectionNight(c);
+        sectionGates(c);
+        sectionCaps(c);
+        row(c, "使用状況の分析を開く", "", false, new Runnable() {
+            @Override
+            public void run() {
                 startActivity(new Intent(FocusHabitActivity.this, UsageAnalysisActivity.class));
             }
         });
@@ -862,9 +1256,19 @@ public class FocusHabitActivity extends Activity {
     private final Handler holdHandler = new Handler();
     private Runnable holdTick;
     private long holdStartMs;
+    private TextView holdView;
 
-    private void sectionNight() {
-        sectionTitle("時間帯の制限");
+    private void cancelHold() {
+        if (holdTick != null) {
+            holdHandler.removeCallbacks(holdTick);
+            holdTick = null;
+        }
+        if (holdView != null) holdView.setText("切る（5秒長押し）");
+    }
+
+    private void sectionNight(Composer c) {
+        section(c, "時間帯の制限");
+        caption(c, "この時間帯は、選んだアプリ以外使えません");
         final boolean on = FocusPrefs.nightOn(this);
         final int now = nowMin();
         final int[] containing = on ? FocusPrefs.containingWindow(this, now) : null;
@@ -872,195 +1276,231 @@ public class FocusHabitActivity extends Activity {
         final List<int[]> windows = FocusPrefs.nightWindows(this);
 
         if (locked) {
-            note("制限中は変更できません（" + GateRules.formatMin(containing[1]) + "まで）");
+            caption(c, "制限中は変更できません（" + GateRules.formatMin(containing[1]) + "まで）");
         }
 
         if (!on) {
-            Button b = SleepUi.button(this, "時間帯の制限を有効にする");
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
+            row(c, "時間帯の制限", "切", false, new Runnable() {
+                @Override
+                public void run() {
                     FocusPrefs.setNightOn(FocusHabitActivity.this, true);
                     syncGuard();
-                    rebuild();
+                    refresh();
                 }
             });
-            root.addView(b);
         } else {
-            final Button hold = SleepUi.button(this, "有効（切るときは5秒間長押し）");
-            if (locked) {
-                hold.setEnabled(false);
-            } else {
-                hold.setOnTouchListener(new View.OnTouchListener() {
-                    @Override
-                    public boolean onTouch(View v, MotionEvent ev) {
-                        if (ev.getAction() == MotionEvent.ACTION_DOWN) {
-                            holdStartMs = System.currentTimeMillis();
-                            holdTick = new Runnable() {
-                                @Override public void run() {
-                                    long elapsed = System.currentTimeMillis() - holdStartMs;
-                                    if (elapsed >= 5000) {
-                                        FocusPrefs.setNightOn(FocusHabitActivity.this, false);
-                                        syncGuard();
-                                        Toast.makeText(FocusHabitActivity.this,
-                                                "時間帯の制限を切りました", Toast.LENGTH_SHORT).show();
-                                        rebuild();
-                                        return;
-                                    }
-                                    hold.setText("切るまで あと "
-                                            + (5 - (int) (elapsed / 1000)) + "秒…");
-                                    holdHandler.postDelayed(this, 200);
-                                }
-                            };
-                            holdHandler.post(holdTick);
-                            return true;
-                        }
-                        if (ev.getAction() == MotionEvent.ACTION_UP
-                                || ev.getAction() == MotionEvent.ACTION_CANCEL) {
-                            if (holdTick != null) holdHandler.removeCallbacks(holdTick);
-                            holdTick = null;
-                            hold.setText("有効（切るときは5秒間長押し）");
-                            return true;
-                        }
-                        return false;
-                    }
-                });
-            }
-            root.addView(hold);
+            row(c, "時間帯の制限", "入", true, noop());
+            if (!locked) holdRow(c);
         }
 
         if (windows.isEmpty()) {
-            note("時間帯が登録されていません。制限はかかりません");
+            caption(c, "時間帯が登録されていません。制限はかかりません");
         }
         for (int i = 0; i < windows.size(); i++) {
             final int idx = i;
             final int[] w = windows.get(i);
-            row(GateRules.formatMin(w[0]) + " 〜 " + GateRules.formatMin(w[1]),
-                    locked ? "" : "編集 ›",
-                    locked ? null : new View.OnClickListener() {
-                        @Override public void onClick(View v) { editWindow(idx, w, windows); }
+            row(c, GateRules.formatMin(w[0]) + " 〜 " + GateRules.formatMin(w[1]),
+                    locked ? "" : "変更", false,
+                    locked ? noop() : new Runnable() {
+                        @Override
+                        public void run() {
+                            windowMenu(idx, w, windows);
+                        }
                     });
         }
         if (!locked) {
-            addButton("＋ 時間帯を追加", new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    List<int[]> list = new ArrayList<>(windows);
-                    list.add(new int[]{1410, 390});
-                    editWindow(list.size() - 1, list.get(list.size() - 1), list);
+            row(c, "＋ 時間帯を追加", "", false, new Runnable() {
+                @Override
+                public void run() {
+                    startWindowEdit(-1, new int[]{1410, 390}, windows);
                 }
             });
         }
-        note("終了が開始より前なら、日をまたぐ時間帯になります");
+        caption(c, "終了が開始より前なら、日をまたぐ時間帯になります");
 
         final List<String> allowed = FocusPrefs.allowedList(this);
-        List<String> names = new ArrayList<>();
-        for (String p : allowed) names.add(SleepUi.appLabel(this, p));
-        row("制限中も使えるアプリ", allowed.isEmpty() ? "なし" : join(names, "、"),
-                locked ? null : new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        final Set<String> sel = new HashSet<>(allowed);
-                        pickAppsMulti("制限中も使えるアプリ", sel, new AppPicked() {
-                            @Override public void picked(String ignored) {
-                                List<String> list = new ArrayList<>(sel);
-                                FocusPrefs.setAllowedList(FocusHabitActivity.this, list);
+        row(c, "制限中も使えるアプリ", allowed.isEmpty() ? "なし" : allowed.size() + "件",
+                false, locked ? noop() : new Runnable() {
+                    @Override
+                    public void run() {
+                        dlg = DLG_ALLOWED;
+                        dlgStrList = new ArrayList<>(allowed);
+                        dlgOnDismissAction = new Runnable() {
+                            @Override
+                            public void run() {
+                                FocusPrefs.setAllowedList(FocusHabitActivity.this,
+                                        new ArrayList<>(dlgStrList));
                                 syncGuard();
-                                rebuild();
                             }
-                        });
+                        };
+                        refresh();
                     }
                 });
+        caption(c, "電話・設定は常に使えます");
         if (allowed.isEmpty()) {
-            note("使えるアプリが選ばれていません。制限中は電話・設定・このアプリだけが使えます");
+            caption(c, "使えるアプリが選ばれていません。"
+                    + "制限中は電話・設定・このアプリだけが使えます");
         }
     }
 
-    private void editWindow(final int idx, final int[] w, final List<int[]> windows) {
-        LinearLayout form = new LinearLayout(this);
-        form.setOrientation(LinearLayout.VERTICAL);
-        int pad = SleepUi.dp(this, 20);
-        form.setPadding(pad, pad, pad, 0);
-        final int[] work = new int[]{w[0], w[1]};
-
-        final Button startBtn = new Button(this);
-        startBtn.setText("開始時刻: " + GateRules.formatMin(work[0]));
-        startBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                new TimePickerDialog(FocusHabitActivity.this,
-                        new TimePickerDialog.OnTimeSetListener() {
-                            @Override public void onTimeSet(TimePicker view, int h, int m) {
-                                work[0] = h * 60 + m;
-                                startBtn.setText("開始時刻: " + GateRules.formatMin(work[0]));
+    /**
+     * The 5-second press-and-hold OFF row. Compose rows only expose clicks,
+     * so — like the 「昨夜」 card — this one row is a native view embedded via
+     * AndroidView, styled to look like the surrounding SettingsRow cards
+     * (Ledger surface colour, 12dp corners). The hold logic is identical to
+     * the previous native implementation.
+     */
+    private void holdRow(Composer c) {
+        g(c, new Runnable() {
+            @Override
+            public void run() {
+                Modifier m = ComposeBridge.pad(Modifier.Companion, 0f, 0f, 0f, 8f);
+                AndroidView_androidKt.AndroidView(
+                        new Function1<Context, View>() {
+                            @Override
+                            public View invoke(Context ctx) {
+                                return buildHoldView(ctx);
                             }
-                        }, work[0] / 60, work[0] % 60, true).show();
-            }
-        });
-        form.addView(startBtn);
-
-        final Button endBtn = new Button(this);
-        endBtn.setText("終了時刻: " + GateRules.formatMin(work[1]));
-        endBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                new TimePickerDialog(FocusHabitActivity.this,
-                        new TimePickerDialog.OnTimeSetListener() {
-                            @Override public void onTimeSet(TimePicker view, int h, int m) {
-                                work[1] = h * 60 + m;
-                                endBtn.setText("終了時刻: " + GateRules.formatMin(work[1]));
+                        },
+                        m,
+                        new Function1<View, Unit>() {
+                            @Override
+                            public Unit invoke(View v) {
+                                if (holdTick == null && v instanceof TextView) {
+                                    ((TextView) v).setText("切る（5秒長押し）");
+                                }
+                                return Unit.INSTANCE;
                             }
-                        }, work[1] / 60, work[1] % 60, true).show();
+                        },
+                        c, 0, 0);
             }
         });
-        form.addView(endBtn);
+    }
 
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("時間帯を編集");
-        b.setView(form);
-        b.setPositiveButton("保存", new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface d, int which) {
-                List<int[]> list = new ArrayList<>(windows);
-                if (idx >= 0 && idx < list.size()) list.set(idx, work);
-                else list.add(work);
-                FocusPrefs.setNightWindows(FocusHabitActivity.this, list);
-                syncGuard();
-                rebuild();
+    private View buildHoldView(Context ctx) {
+        final TextView tv = new TextView(ctx);
+        holdView = tv;
+        tv.setText("切る（5秒長押し）");
+        tv.setTextSize(13.5f);
+        tv.setTextColor(ComposeBridge.ink());
+        tv.setGravity(Gravity.CENTER_VERTICAL);
+        tv.setPadding(dp(14), dp(13), dp(14), dp(13));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(ComposeBridge.areaSurface());
+        bg.setCornerRadius(dp(12));
+        tv.setBackground(bg);
+        tv.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        tv.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                    holdStartMs = System.currentTimeMillis();
+                    holdTick = new Runnable() {
+                        @Override
+                        public void run() {
+                            long elapsed = System.currentTimeMillis() - holdStartMs;
+                            if (elapsed >= 5000) {
+                                holdTick = null;
+                                FocusPrefs.setNightOn(FocusHabitActivity.this, false);
+                                syncGuard();
+                                Toast.makeText(FocusHabitActivity.this,
+                                        "時間帯の制限を切りました", Toast.LENGTH_SHORT).show();
+                                refresh();
+                                return;
+                            }
+                            tv.setText("切るまで あと "
+                                    + (5 - (int) (elapsed / 1000)) + "秒…");
+                            holdHandler.postDelayed(this, 200);
+                        }
+                    };
+                    holdHandler.post(holdTick);
+                    return true;
+                }
+                if (ev.getAction() == MotionEvent.ACTION_UP
+                        || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                    cancelHold();
+                    return true;
+                }
+                return false;
             }
         });
-        b.setNegativeButton("キャンセル", null);
-        b.setNeutralButton("削除", new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface d, int which) {
-                List<int[]> list = new ArrayList<>(windows);
-                if (idx >= 0 && idx < list.size()) list.remove(idx);
-                FocusPrefs.setNightWindows(FocusHabitActivity.this, list);
-                syncGuard();
-                rebuild();
+        return tv;
+    }
+
+    private void windowMenu(final int idx, final int[] w, final List<int[]> windows) {
+        new AlertDialog.Builder(this)
+                .setItems(new String[]{"開始・終了を編集", "この時間帯を削除"},
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int which) {
+                                if (which == 0) {
+                                    startWindowEdit(idx, new int[]{w[0], w[1]}, windows);
+                                } else {
+                                    List<int[]> list = new ArrayList<>(windows);
+                                    if (idx >= 0 && idx < list.size()) list.remove(idx);
+                                    FocusPrefs.setNightWindows(FocusHabitActivity.this, list);
+                                    syncGuard();
+                                    refresh();
+                                }
+                            }
+                        })
+                .setNegativeButton("キャンセル", null)
+                .show();
+    }
+
+    private void startWindowEdit(int idx, int[] work, List<int[]> base) {
+        winEditIdx = idx;
+        winWork = work;
+        winBase = base;
+        openTime("制限の開始", work[0], new Function1<Integer, Unit>() {
+            @Override
+            public Unit invoke(Integer v) {
+                winWork[0] = v;
+                openTime("制限の終了", winWork[1], new Function1<Integer, Unit>() {
+                    @Override
+                    public Unit invoke(Integer v2) {
+                        winWork[1] = v2;
+                        List<int[]> list = new ArrayList<>(winBase);
+                        if (winEditIdx >= 0 && winEditIdx < list.size()) {
+                            list.set(winEditIdx, winWork);
+                        } else {
+                            list.add(winWork);
+                        }
+                        FocusPrefs.setNightWindows(FocusHabitActivity.this, list);
+                        syncGuard();
+                        return Unit.INSTANCE;
+                    }
+                });
+                return Unit.INSTANCE;
             }
         });
-        b.show();
     }
 
     // ------------------------------------------------------------- 2. gates
-    // (Moved from the old RestrictionSettingsActivity.)
 
-    private void sectionGates() {
-        sectionTitle("前提行動の制限");
-        note("時間帯になると、チェック（自己申告）を済ませるまで対象アプリが使えなくなります。"
+    private void sectionGates(Composer c) {
+        section(c, "チェックで解除する制限");
+        caption(c, "「やった」とチェックするまで、対象のアプリは開けません。"
                 + "チェックは習慣の記録には残りません。");
-
-        final List<GateRules.Rule> rules = GateRules.load(this);
+        List<GateRules.Rule> rules = GateRules.load(this);
         for (final GateRules.Rule r : rules) {
-            TextView row = SleepUi.tv(this, gateSummary(r), 15, false);
-            row.setPadding(0, SleepUi.dp(this, 10), 0, SleepUi.dp(this, 4));
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { editGateRule(r, false); }
+            String label = (r.title.isEmpty() ? "(無題)" : r.title) + "\n"
+                    + GateRules.formatMin(GateRules.effectiveStartMin(r, System.currentTimeMillis()))
+                    + "〜" + GateRules.formatMin(r.endMin)
+                    + " ・ チェック「" + r.actionLabel + "」"
+                    + " ・ 対象: " + gateTargetsText(r)
+                    + (r.autoAdvance ? " ・ 毎週15分前倒し" : "");
+            row(c, label, r.enabled ? "入" : "切", r.enabled, new Runnable() {
+                @Override
+                public void run() {
+                    openGateEditor(r, false);
+                }
             });
-            root.addView(row);
-            TextView edit = SleepUi.tv(this, "編集する", 13, false, SleepUi.ACCENT);
-            edit.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { editGateRule(r, false); }
-            });
-            root.addView(edit);
         }
-
-        addButton("＋ 制限を追加", new View.OnClickListener() {
-            @Override public void onClick(View v) {
+        row(c, "＋ 制限を追加", "", false, new Runnable() {
+            @Override
+            public void run() {
                 GateRules.Rule r = new GateRules.Rule();
                 r.id = System.currentTimeMillis();
                 r.title = "";
@@ -1069,271 +1509,327 @@ public class FocusHabitActivity extends Activity {
                 r.baseStartMin = 90;
                 r.endMin = 300;
                 r.anchorMs = System.currentTimeMillis();
-                editGateRule(r, true);
+                openGateEditor(r, true);
             }
         });
     }
 
-    private String gateSummary(GateRules.Rule r) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(r.title.isEmpty() ? "(無題)" : r.title);
-        sb.append("　").append(GateRules.formatMin(GateRules.effectiveStartMin(r, System.currentTimeMillis())));
-        sb.append("〜").append(GateRules.formatMin(r.endMin));
-        sb.append("　チェック: ").append(r.actionLabel);
-        if (!r.enabled) sb.append("　[無効]");
-        if (r.autoAdvance) sb.append("　[毎週15分前倒し]");
-        sb.append("\n対象: ");
+    private String gateTargetsText(GateRules.Rule r) {
         List<String> targets = new ArrayList<>();
-        for (Integer c : r.cats) targets.add(GateRules.categoryName(c));
+        for (Integer cat : r.cats) targets.add(GateRules.categoryName(cat));
         for (String p : r.pkgs) targets.add(SleepUi.appLabel(this, p));
-        sb.append(targets.isEmpty() ? "なし" : join(targets, "、"));
-        return sb.toString();
+        return targets.isEmpty() ? "なし" : join(targets, "、");
     }
 
-    private void editGateRule(final GateRules.Rule r, final boolean isNew) {
-        LinearLayout form = new LinearLayout(this);
-        form.setOrientation(LinearLayout.VERTICAL);
-        int pad = SleepUi.dp(this, 20);
-        form.setPadding(pad, pad, pad, 0);
-
-        final EditText titleIn = new EditText(this);
-        titleIn.setHint("名前（例: 風呂）");
-        titleIn.setText(r.title);
-        form.addView(titleIn);
-
-        final EditText actionIn = new EditText(this);
-        actionIn.setHint("チェックの文言（例: 風呂に入った）");
-        actionIn.setText(r.actionLabel);
-        form.addView(actionIn);
-
-        final Button startBtn = new Button(this);
-        startBtn.setText("開始時刻: " + GateRules.formatMin(r.startMin));
-        startBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                new TimePickerDialog(FocusHabitActivity.this,
-                        new TimePickerDialog.OnTimeSetListener() {
-                            @Override public void onTimeSet(TimePicker view, int h, int m) {
-                                r.startMin = h * 60 + m;
-                                r.baseStartMin = r.startMin;
-                                r.anchorMs = System.currentTimeMillis();
-                                startBtn.setText("開始時刻: " + GateRules.formatMin(r.startMin));
-                            }
-                        }, r.startMin / 60, r.startMin % 60, true).show();
-            }
-        });
-        form.addView(startBtn);
-
-        final Button endBtn = new Button(this);
-        endBtn.setText("終了時刻: " + GateRules.formatMin(r.endMin));
-        endBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                new TimePickerDialog(FocusHabitActivity.this,
-                        new TimePickerDialog.OnTimeSetListener() {
-                            @Override public void onTimeSet(TimePicker view, int h, int m) {
-                                r.endMin = h * 60 + m;
-                                endBtn.setText("終了時刻: " + GateRules.formatMin(r.endMin));
-                            }
-                        }, r.endMin / 60, r.endMin % 60, true).show();
-            }
-        });
-        form.addView(endBtn);
-
-        final Switch advSw = new Switch(this);
-        advSw.setText("毎週15分ずつ開始を前倒しする");
-        advSw.setChecked(r.autoAdvance);
-        form.addView(advSw);
-
-        final Switch enSw = new Switch(this);
-        enSw.setText("有効");
-        enSw.setChecked(r.enabled);
-        form.addView(enSw);
-
-        Button catBtn = new Button(this);
-        catBtn.setText("対象カテゴリを選ぶ");
-        catBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickGateCategories(r); }
-        });
-        form.addView(catBtn);
-
-        Button appBtn = new Button(this);
-        appBtn.setText("対象アプリを選ぶ");
-        appBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickGateApps(r); }
-        });
-        form.addView(appBtn);
-
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle(isNew ? "制限を追加" : "制限を編集");
-        b.setView(form);
-        b.setPositiveButton("保存", new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface dialog, int which) {
-                r.title = titleIn.getText().toString().trim();
-                r.actionLabel = actionIn.getText().toString().trim();
-                if (r.title.isEmpty()) r.title = "制限";
-                if (r.actionLabel.isEmpty()) r.actionLabel = "やった";
-                r.autoAdvance = advSw.isChecked();
-                r.enabled = enSw.isChecked();
-                List<GateRules.Rule> rules = GateRules.load(FocusHabitActivity.this);
-                boolean found = false;
-                for (int i = 0; i < rules.size(); i++) {
-                    if (rules.get(i).id == r.id) { rules.set(i, r); found = true; }
-                }
-                if (!found) rules.add(r);
-                GateRules.save(FocusHabitActivity.this, rules);
-                syncGuard();
-                Toast.makeText(FocusHabitActivity.this, "保存しました", Toast.LENGTH_SHORT).show();
-                rebuild();
-            }
-        });
-        b.setNegativeButton("キャンセル", null);
-        if (!isNew) {
-            b.setNeutralButton("削除", new DialogInterface.OnClickListener() {
-                @Override public void onClick(DialogInterface dialog, int which) {
-                    List<GateRules.Rule> rules = GateRules.load(FocusHabitActivity.this);
-                    List<GateRules.Rule> kept = new ArrayList<>();
-                    for (GateRules.Rule x : rules) if (x.id != r.id) kept.add(x);
-                    GateRules.save(FocusHabitActivity.this, kept);
-                    syncGuard();
-                    rebuild();
-                }
-            });
-        }
-        b.show();
+    private static GateRules.Rule copyRule(GateRules.Rule r) {
+        GateRules.Rule d = new GateRules.Rule();
+        d.id = r.id;
+        d.title = r.title;
+        d.actionLabel = r.actionLabel;
+        d.startMin = r.startMin;
+        d.endMin = r.endMin;
+        d.enabled = r.enabled;
+        d.autoAdvance = r.autoAdvance;
+        d.baseStartMin = r.baseStartMin;
+        d.anchorMs = r.anchorMs;
+        d.pkgs = new ArrayList<>(r.pkgs);
+        d.cats = new ArrayList<>(r.cats);
+        return d;
     }
 
-    private void pickGateCategories(final GateRules.Rule r) {
-        final int[] cats = {0, 1, 2, 3, 4, 5, 6, 7, -1};
-        String[] names = new String[cats.length];
-        boolean[] checked = new boolean[cats.length];
-        for (int i = 0; i < cats.length; i++) {
-            names[i] = GateRules.categoryName(cats[i]);
-            checked[i] = r.cats.contains(cats[i]);
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("対象カテゴリ")
-                .setMultiChoiceItems(names, checked, new DialogInterface.OnMultiChoiceClickListener() {
+    private void openGateEditor(GateRules.Rule r, boolean isNew) {
+        gateDraft = copyRule(r);
+        gateIsNew = isNew;
+        page = PAGE_GATE_EDIT_I;
+        refresh();
+    }
+
+    private void gateEditPage(Composer c) {
+        backLink(c, "‹ 制限", new Runnable() {
+            @Override
+            public void run() {
+                page = PAGE_RESTRICT_I;
+                refresh();
+            }
+        });
+        title(c, gateIsNew ? "チェックで解除する制限を追加" : "チェックで解除する制限を編集");
+        final GateRules.Rule d = gateDraft;
+        if (d == null) return;
+
+        section(c, "基本");
+        row(c, "名前", d.title.isEmpty() ? "（未設定）" : d.title, false, new Runnable() {
+            @Override
+            public void run() {
+                textInput("名前", d.title, "例: 風呂", new Function1<String, Unit>() {
                     @Override
-                    public void onClick(DialogInterface dialog, int which, boolean isChecked) {
-                        int c = cats[which];
-                        if (isChecked) {
-                            if (!r.cats.contains(c)) r.cats.add(c);
-                        } else {
-                            r.cats.remove(Integer.valueOf(c));
-                        }
+                    public Unit invoke(String v) {
+                        d.title = v;
+                        return Unit.INSTANCE;
                     }
-                })
-                .setPositiveButton("OK", null)
-                .show();
-    }
-
-    private void pickGateApps(final GateRules.Rule r) {
-        final Set<String> sel = new HashSet<>(r.pkgs);
-        pickAppsMulti("対象アプリ", sel, new AppPicked() {
-            @Override public void picked(String ignored) {
-                r.pkgs.clear();
-                r.pkgs.addAll(sel);
+                });
             }
         });
-    }
+        row(c, "チェックの文言", d.actionLabel.isEmpty() ? "（未設定）" : d.actionLabel,
+                false, new Runnable() {
+                    @Override
+                    public void run() {
+                        textInput("チェックの文言", d.actionLabel, "例: 風呂に入った",
+                                new Function1<String, Unit>() {
+                                    @Override
+                                    public Unit invoke(String v) {
+                                        d.actionLabel = v;
+                                        return Unit.INSTANCE;
+                                    }
+                                });
+                    }
+                });
+        row(c, "開始", GateRules.formatMin(d.startMin), false, new Runnable() {
+            @Override
+            public void run() {
+                openTime("開始", d.startMin, new Function1<Integer, Unit>() {
+                    @Override
+                    public Unit invoke(Integer v) {
+                        d.startMin = v;
+                        d.baseStartMin = v;
+                        d.anchorMs = System.currentTimeMillis();
+                        return Unit.INSTANCE;
+                    }
+                });
+            }
+        });
+        row(c, "終了", GateRules.formatMin(d.endMin), false, new Runnable() {
+            @Override
+            public void run() {
+                openTime("終了", d.endMin, new Function1<Integer, Unit>() {
+                    @Override
+                    public Unit invoke(Integer v) {
+                        d.endMin = v;
+                        return Unit.INSTANCE;
+                    }
+                });
+            }
+        });
+        row(c, "使う", d.enabled ? "入" : "切", d.enabled, new Runnable() {
+            @Override
+            public void run() {
+                d.enabled = !d.enabled;
+                refresh();
+            }
+        });
+        row(c, "毎週15分ずつ前倒し", d.autoAdvance ? "入" : "切", d.autoAdvance, new Runnable() {
+            @Override
+            public void run() {
+                d.autoAdvance = !d.autoAdvance;
+                refresh();
+            }
+        });
 
-    // --------------------------------------------------------------- 3. caps
+        section(c, "対象カテゴリ");
+        for (final int cat : CAT_ORDER) gateCatRow(c, d, cat);
+        gateCatRow(c, d, -1);
 
-    private void sectionCaps() {
-        sectionTitle("アプリ別上限");
-        Map<String, Integer> caps = FocusPrefs.caps(this);
-        if (caps.isEmpty()) {
-            note("設定されている上限はありません。使用状況の分析画面からも追加できます。");
-        } else {
-            List<String> pkgs = new ArrayList<>(caps.keySet());
-            Collections.sort(pkgs, new Comparator<String>() {
-                @Override public int compare(String a, String b) {
-                    return SleepUi.appLabel(FocusHabitActivity.this, a)
-                            .compareTo(SleepUi.appLabel(FocusHabitActivity.this, b));
+        section(c, "対象アプリ");
+        for (final String pkg : new ArrayList<>(d.pkgs)) {
+            row(c, SleepUi.appLabel(this, pkg), "外す", false, new Runnable() {
+                @Override
+                public void run() {
+                    d.pkgs.remove(pkg);
+                    refresh();
                 }
             });
-            for (final String pkg : pkgs) {
-                final int min = caps.get(pkg);
-                String usage = todayUsageText(pkg);
-                row(SleepUi.appLabel(this, pkg) + (usage != null ? "\n" + usage : ""),
-                        "1日 " + min + "分まで ›",
-                        new View.OnClickListener() {
-                            @Override public void onClick(View v) { capDialog(pkg, min); }
-                        });
-            }
         }
-        addButton("＋ 上限をつけるアプリ", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                pickApp("上限をつけるアプリ", new AppPicked() {
-                    @Override public void picked(String pkg) {
-                        Integer cur = FocusPrefs.getCap(FocusHabitActivity.this, pkg);
-                        capDialog(pkg, cur != null ? cur : 60);
+        row(c, "＋ アプリを選ぶ", "", false, new Runnable() {
+            @Override
+            public void run() {
+                openAppPick(new Function1<String, Unit>() {
+                    @Override
+                    public Unit invoke(String pkg) {
+                        if (!d.pkgs.contains(pkg)) d.pkgs.add(pkg);
+                        return Unit.INSTANCE;
                     }
                 });
             }
         });
 
-        sectionTitle("カテゴリの上限");
-        final Map<Integer, Integer> catCaps = FocusPrefs.catCaps(this);
-        for (final int cat : CAT_ORDER) {
-            Integer cap = catCaps.get(cat);
-            row(GateRules.categoryName(cat), (cap != null ? cap + "分まで" : "上限なし") + " ›",
-                    new View.OnClickListener() {
-                        @Override public void onClick(View v) {
-                            catDetail = cat;
-                            page = PAGE_CAT_I;
-                            rebuild();
-                        }
-                    });
-        }
-        final int unclassified = unclassifiedApps().size();
-        row("未分類のアプリ", unclassified + "個 ›", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                page = PAGE_UNCLASSIFIED_I;
-                rebuild();
+        section(c, "保存と削除");
+        row(c, "保存", "", false, new Runnable() {
+            @Override
+            public void run() {
+                saveGateDraft();
             }
         });
-    }
-
-    /** Minutes input for a per-app cap, with a remove option when one exists. */
-    private void capDialog(final String pkg, int current) {
-        final Integer existing = FocusPrefs.getCap(this, pkg);
-        final EditText in = new EditText(this);
-        in.setInputType(InputType.TYPE_CLASS_NUMBER);
-        in.setText(String.valueOf(current));
-        in.setSelection(in.getText().length());
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle(SleepUi.appLabel(this, pkg) + " の1日の上限（分）");
-        b.setView(in);
-        b.setPositiveButton("保存", new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface d, int w) {
-                try {
-                    int v = Integer.parseInt(in.getText().toString().trim());
-                    if (v > 0) {
-                        FocusPrefs.setCap(FocusHabitActivity.this, pkg, v);
-                        syncGuard();
-                    }
-                } catch (NumberFormatException ignored) {
-                    Toast.makeText(FocusHabitActivity.this,
-                            "数字を入力してください", Toast.LENGTH_SHORT).show();
-                }
-                rebuild();
-            }
-        });
-        b.setNegativeButton("キャンセル", null);
-        if (existing != null) {
-            b.setNeutralButton("上限を外す", new DialogInterface.OnClickListener() {
-                @Override public void onClick(DialogInterface d, int w) {
-                    FocusPrefs.setCap(FocusHabitActivity.this, pkg, null);
-                    rebuild();
+        if (!gateIsNew) {
+            row(c, "この制限を削除", "", true, new Runnable() {
+                @Override
+                public void run() {
+                    confirmDeleteGate();
                 }
             });
         }
-        b.show();
+    }
+
+    private void gateCatRow(Composer c, final GateRules.Rule d, final int cat) {
+        final boolean in = d.cats.contains(cat);
+        row(c, GateRules.categoryName(cat), in ? "対象" : "対象外", in, new Runnable() {
+            @Override
+            public void run() {
+                if (d.cats.contains(cat)) d.cats.remove(Integer.valueOf(cat));
+                else d.cats.add(cat);
+                refresh();
+            }
+        });
+    }
+
+    /** Free-text fields (rule name / check wording) keep a simple native
+     *  input dialog — the base dialogs only cover numbers, presets and times. */
+    private void textInput(String title, String current, String hint,
+                           final Function1<String, Unit> cb) {
+        final EditText in = new EditText(this);
+        in.setHint(hint);
+        in.setText(current);
+        if (current != null) in.setSelection(current.length());
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(in)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int w) {
+                        cb.invoke(in.getText().toString().trim());
+                        refresh();
+                    }
+                })
+                .setNegativeButton("キャンセル", null)
+                .show();
+    }
+
+    private void saveGateDraft() {
+        GateRules.Rule d = gateDraft;
+        if (d == null) return;
+        if (d.title.trim().isEmpty()) d.title = "制限";
+        if (d.actionLabel.trim().isEmpty()) d.actionLabel = "やった";
+        List<GateRules.Rule> rules = GateRules.load(this);
+        boolean found = false;
+        for (int i = 0; i < rules.size(); i++) {
+            if (rules.get(i).id == d.id) {
+                rules.set(i, d);
+                found = true;
+            }
+        }
+        if (!found) rules.add(d);
+        GateRules.save(this, rules);
+        syncGuard();
+        Toast.makeText(this, "保存しました", Toast.LENGTH_SHORT).show();
+        gateDraft = null;
+        page = PAGE_RESTRICT_I;
+        refresh();
+    }
+
+    private void confirmDeleteGate() {
+        final GateRules.Rule d = gateDraft;
+        if (d == null) return;
+        new AlertDialog.Builder(this)
+                .setMessage("「" + (d.title.isEmpty() ? "制限" : d.title) + "」を削除します")
+                .setPositiveButton("削除", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int w) {
+                        List<GateRules.Rule> rules = GateRules.load(FocusHabitActivity.this);
+                        List<GateRules.Rule> kept = new ArrayList<>();
+                        for (GateRules.Rule x : rules) if (x.id != d.id) kept.add(x);
+                        GateRules.save(FocusHabitActivity.this, kept);
+                        syncGuard();
+                        gateDraft = null;
+                        page = PAGE_RESTRICT_I;
+                        refresh();
+                    }
+                })
+                .setNegativeButton("キャンセル", null)
+                .show();
+    }
+
+    // --------------------------------------------------------------- 3. caps
+
+    private void sectionCaps(Composer c) {
+        section(c, "アプリごとの1日の上限");
+        Map<String, Integer> caps = FocusPrefs.caps(this);
+        if (caps.isEmpty()) {
+            caption(c, "設定されている上限はありません。使用状況の分析画面からも追加できます。");
+        }
+        List<String> pkgs = new ArrayList<>(caps.keySet());
+        Collections.sort(pkgs, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return SleepUi.appLabel(FocusHabitActivity.this, a)
+                        .compareTo(SleepUi.appLabel(FocusHabitActivity.this, b));
+            }
+        });
+        for (final String pkg : pkgs) {
+            final int min = caps.get(pkg);
+            String usage = todayUsageText(pkg);
+            Long ms = todayUsage().get(pkg);
+            boolean reached = ms != null && ms >= min * 60_000L;
+            String label = SleepUi.appLabel(this, pkg)
+                    + (usage != null ? "\n" + usage + (reached ? " ・ 上限に到達" : "") : "");
+            row(c, label, min + "分まで", reached, new Runnable() {
+                @Override
+                public void run() {
+                    openCap(pkg, min);
+                }
+            });
+        }
+        row(c, "＋ 上限をつけるアプリ", "", false, new Runnable() {
+            @Override
+            public void run() {
+                openAppPick(new Function1<String, Unit>() {
+                    @Override
+                    public Unit invoke(String pkg) {
+                        openCap(pkg, FocusPrefs.getCap(FocusHabitActivity.this, pkg));
+                        return Unit.INSTANCE;
+                    }
+                });
+            }
+        });
+
+        section(c, "カテゴリごとの1日の上限");
+        final Map<Integer, Integer> catCaps = FocusPrefs.catCaps(this);
+        for (final int cat : CAT_ORDER) {
+            Integer cap = catCaps.get(cat);
+            row(c, GateRules.categoryName(cat), cap != null ? cap + "分まで" : "上限なし",
+                    false, new Runnable() {
+                        @Override
+                        public void run() {
+                            catDetail = cat;
+                            page = PAGE_CAT_I;
+                            refresh();
+                        }
+                    });
+        }
+        row(c, "カテゴリ未設定のアプリ", unclassifiedApps().size() + "個", false,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        page = PAGE_UNCLASSIFIED_I;
+                        refresh();
+                    }
+                });
+    }
+
+    private void openCap(final String pkg, Integer current) {
+        dlg = DLG_CAP;
+        dlgTitle = SleepUi.appLabel(this, pkg);
+        dlgBoxed = current;
+        dlgOnInt = new Function1<Integer, Unit>() {
+            @Override
+            public Unit invoke(Integer v) {
+                // null result = remove the cap (CapPresetDialog contract)
+                FocusPrefs.setCap(FocusHabitActivity.this, pkg, v);
+                syncGuard();
+                return Unit.INSTANCE;
+            }
+        };
+        refresh();
     }
 
     // ----------------------------------------------------------- categories
-
-    private Set<String> settingsPkgsCache;
 
     /** Packages the base CategoryResolver treats as EXCLUDED (own + settings). */
     private Set<String> excludedPkgs() {
@@ -1376,158 +1872,5 @@ public class FocusHabitActivity extends Activity {
 
     private List<String> unclassifiedApps() {
         return membersOf(-1);
-    }
-
-    private void buildCategoryPage(final int cat) {
-        header(GateRules.categoryName(cat), true);
-        final Map<Integer, Integer> catCaps = FocusPrefs.catCaps(this);
-        final Integer cap = catCaps.get(cat);
-        row("1日の上限", cap != null ? cap + "分まで" : "上限なし",
-                new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        final EditText in = new EditText(FocusHabitActivity.this);
-                        in.setInputType(InputType.TYPE_CLASS_NUMBER);
-                        in.setText(cap != null ? String.valueOf(cap) : "");
-                        in.setHint("分");
-                        AlertDialog.Builder b = new AlertDialog.Builder(FocusHabitActivity.this);
-                        b.setTitle(GateRules.categoryName(cat) + " の1日の上限（分）");
-                        b.setView(in);
-                        b.setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                            @Override public void onClick(DialogInterface d, int w) {
-                                try {
-                                    int v = Integer.parseInt(in.getText().toString().trim());
-                                    if (v > 0) {
-                                        FocusPrefs.setCatCap(FocusHabitActivity.this, cat, v);
-                                        syncGuard();
-                                    }
-                                } catch (NumberFormatException ignored) {
-                                    Toast.makeText(FocusHabitActivity.this,
-                                            "数字を入力してください", Toast.LENGTH_SHORT).show();
-                                }
-                                rebuild();
-                            }
-                        });
-                        b.setNegativeButton("キャンセル", null);
-                        if (cap != null) {
-                            b.setNeutralButton("上限を外す", new DialogInterface.OnClickListener() {
-                                @Override public void onClick(DialogInterface d, int w) {
-                                    FocusPrefs.setCatCap(FocusHabitActivity.this, cat, null);
-                                    rebuild();
-                                }
-                            });
-                        }
-                        b.show();
-                    }
-                });
-        note("所属はアプリの申告をもとに自動で決まります。違うと思ったらアプリごとに変更できます。"
-                + "変更すると今日の使用時間もそのカテゴリに数え直します。");
-
-        final List<String> members = membersOf(cat);
-        sectionTitle("所属アプリ（" + members.size() + "個）");
-        final Map<String, Integer> caps = FocusPrefs.caps(this);
-        final Map<String, Integer> overrides = FocusPrefs.catOverrides(this);
-        for (final String pkg : members) {
-            Integer appCap = caps.get(pkg);
-            String usage = todayUsageText(pkg);
-            row(SleepUi.appLabel(this, pkg) + (usage != null ? "\n" + usage : ""),
-                    (appCap != null ? "上限 " + appCap + "分" : "")
-                            + (overrides.containsKey(pkg) ? " ・ 手動" : "") + " ›",
-                    new View.OnClickListener() {
-                        @Override public void onClick(View v) {
-                            memberActions(pkg, cat, caps.get(pkg), overrides.containsKey(pkg));
-                        }
-                    });
-        }
-        addButton("＋ このカテゴリに入れるアプリ", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                pickApp("このカテゴリに入れるアプリ", new AppPicked() {
-                    @Override public void picked(String pkg) {
-                        FocusPrefs.setCatOverride(FocusHabitActivity.this, pkg, cat);
-                        rebuild();
-                    }
-                });
-            }
-        });
-        note("未分類やほかのカテゴリから移せます");
-    }
-
-    private void memberActions(final String pkg, final int cat,
-                               final Integer appCap, final boolean hasOverride) {
-        List<String> items = new ArrayList<>();
-        items.add("個別の上限を設定・変更");
-        if (appCap != null) items.add("個別の上限を外す");
-        items.add("所属を変更");
-        if (hasOverride) items.add("所属を自動に戻す");
-        final List<String> menu = items;
-        new AlertDialog.Builder(this)
-                .setTitle(SleepUi.appLabel(this, pkg))
-                .setItems(menu.toArray(new String[0]), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        String picked = menu.get(which);
-                        if (picked.startsWith("個別の上限を設定")) {
-                            capDialog(pkg, appCap != null ? appCap : 60);
-                        } else if (picked.startsWith("個別の上限を外す")) {
-                            FocusPrefs.setCap(FocusHabitActivity.this, pkg, null);
-                            rebuild();
-                        } else if (picked.startsWith("所属を変更")) {
-                            chooseCategory(new CategoryPicked() {
-                                @Override public void picked(int c) {
-                                    FocusPrefs.setCatOverride(FocusHabitActivity.this, pkg, c);
-                                    rebuild();
-                                }
-                            });
-                        } else if (picked.startsWith("所属を自動")) {
-                            FocusPrefs.setCatOverride(FocusHabitActivity.this, pkg, null);
-                            rebuild();
-                        }
-                    }
-                })
-                .setNegativeButton("キャンセル", null)
-                .show();
-    }
-
-    private interface CategoryPicked {
-        void picked(int cat);
-    }
-
-    private void chooseCategory(final CategoryPicked cb) {
-        final int[] cats = {2, 1, 0, 3, 4, 5, 6, 7, -1};
-        String[] names = new String[cats.length];
-        for (int i = 0; i < cats.length; i++) names[i] = GateRules.categoryName(cats[i]);
-        new AlertDialog.Builder(this)
-                .setTitle("所属カテゴリ")
-                .setItems(names, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        cb.picked(cats[which]);
-                    }
-                })
-                .setNegativeButton("キャンセル", null)
-                .show();
-    }
-
-    private void buildUnclassifiedPage() {
-        header("未分類のアプリ", true);
-        note("カテゴリが決まっていないアプリです。アプリごとにカテゴリを選ぶと、"
-                + "カテゴリの上限の対象になります。");
-        List<String> apps = unclassifiedApps();
-        if (apps.isEmpty()) {
-            note("未分類のアプリはありません");
-        }
-        for (final String pkg : apps) {
-            row(SleepUi.appLabel(this, pkg), "割り当てる ›", new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    chooseCategory(new CategoryPicked() {
-                        @Override public void picked(int c) {
-                            if (c != -1) {
-                                FocusPrefs.setCatOverride(FocusHabitActivity.this, pkg, c);
-                            }
-                            rebuild();
-                        }
-                    });
-                }
-            });
-        }
     }
 }

@@ -7726,7 +7726,7 @@
     return-object v0
 .end method
 
-.method private static final SettingsMenuRow(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
+.method public static final SettingsMenuRow(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
     .locals 94
     .param p0, "kind"    # Ljava/lang/String;
     .param p1, "title"    # Ljava/lang/String;
@@ -9381,7 +9381,7 @@
     return-object v0
 .end method
 
-.method private static final SettingsRow(Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
+.method public static final SettingsRow(Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
     .locals 50
     .param p0, "label"    # Ljava/lang/String;
     .param p1, "value"    # Ljava/lang/String;
@@ -33274,7 +33274,7 @@
     return-void
 .end method
 
-.method private static final SettingsSection(Ljava/lang/String;Landroidx/compose/runtime/Composer;I)V
+.method public static final SettingsSection(Ljava/lang/String;Landroidx/compose/runtime/Composer;I)V
     .locals 27
     .param p0, "title"    # Ljava/lang/String;
     .param p1, "$composer"    # Landroidx/compose/runtime/Composer;
