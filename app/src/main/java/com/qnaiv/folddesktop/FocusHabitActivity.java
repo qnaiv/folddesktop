@@ -218,6 +218,26 @@ public class FocusHabitActivity extends Activity {
     private void composePage(Composer c) {
         tick.getValue();
         seq = 0;
+        // The page body sits in a replace group keyed by the page itself.
+        // With purely positional keys, different pages emitted groups with
+        // the same keys inside the same recompose scope, so on navigation
+        // the runtime matched e.g. the habit page's groups against the
+        // hub's slot table and reused remembered values of the wrong type
+        // (ClassCastException -> force close when opening 習慣 / 制限,
+        // whose group sequences diverge from the hub's early on). Keying
+        // the root group by page makes a page switch replace the whole
+        // subtree cleanly instead of reusing slots across pages.
+        final int p = page;
+        ComposeBridge.group(c, 0x300000 + p * 0x10000, new Runnable() {
+            @Override
+            public void run() {
+                composePageBody(c);
+            }
+        });
+        composeDialogs(c);
+    }
+
+    private void composePageBody(Composer c) {
         if (page == PAGE_CAT_I || page == PAGE_UNCLASSIFIED_I) {
             final int cat = page == PAGE_CAT_I ? catDetail : -1;
             // CategoryDetailScreen brings its own chrome (background, back).
@@ -257,7 +277,6 @@ public class FocusHabitActivity extends Activity {
                         }
                     }, c, 0, 0);
         }
-        composeDialogs(c);
     }
 
     private void composeColumn(Composer c) {
@@ -280,10 +299,30 @@ public class FocusHabitActivity extends Activity {
         }
     }
 
-    /** Replace-group wrapper with a positional key (structure is deterministic
-     *  per page/dialog state, so positions are stable across recompositions). */
+    /** Replace-group wrapper with a positional key. Only used for static
+     *  structure under the page-keyed root group (see composePage), where
+     *  the sequence is fixed for a given page state. Rows built from user
+     *  data use {@link #gk} with data-derived keys instead: a positional
+     *  key shifts whenever an item above it is added or removed, and the
+     *  row would inherit another row's slot table. */
     private void g(Composer c, Runnable body) {
         ComposeBridge.group(c, 0x300000 + (seq++), body);
+    }
+
+    /** Replace-group wrapper with an explicit, data-derived key. */
+    private void gk(Composer c, final int key, Runnable body) {
+        ComposeBridge.group(c, key, body);
+    }
+
+    /** SettingsRow in a data-keyed group (for rows built from user data). */
+    private void rowK(Composer c, final int key, final String label, final String value,
+                      final boolean alert, final Runnable r) {
+        gk(c, key, new Runnable() {
+            @Override
+            public void run() {
+                ComposeBridge.row(c, label, value, alert, fn(r));
+            }
+        });
     }
 
     private void refresh() {
@@ -588,6 +627,20 @@ public class FocusHabitActivity extends Activity {
 
     private void composeDialogs(Composer c) {
         if (dlg == DLG_NONE) return;
+        // Keyed by dialog kind, with the positional sequence restarted, so
+        // a dialog never inherits the slot table of a different dialog or
+        // of the page rows beneath it.
+        seq = 0;
+        final int kind = dlg;
+        ComposeBridge.group(c, 0x3E0000 + kind * 0x1000, new Runnable() {
+            @Override
+            public void run() {
+                composeDialog(c);
+            }
+        });
+    }
+
+    private void composeDialog(Composer c) {
         final Function0<Unit> dismiss = fn(new Runnable() {
             @Override
             public void run() {
@@ -1059,7 +1112,7 @@ public class FocusHabitActivity extends Activity {
         section(c, "運動");
         final List<HabitPrefs.ExerciseItem> exercises = HabitPrefs.exercises(this);
         for (final HabitPrefs.ExerciseItem e : exercises) {
-            row(c, e.name, "編集", false, new Runnable() {
+            rowK(c, 0x110000 + (e.id.hashCode() & 0xFFFF), e.name, "編集", false, new Runnable() {
                 @Override
                 public void run() {
                     openExerciseDialog(e);
@@ -1081,7 +1134,8 @@ public class FocusHabitActivity extends Activity {
             caption(c, "時間帯ごとの運動には、先に運動の登録が必要です");
         }
         for (final HabitPrefs.RuleItem r : rules) {
-            row(c, HabitPrefs.exerciseName(this, r.exerciseId),
+            rowK(c, 0x120000 + (r.id.hashCode() & 0xFFFF),
+                    HabitPrefs.exerciseName(this, r.exerciseId),
                     GateRules.formatMin(r.startMin) + "〜" + GateRules.formatMin(r.endMin),
                     false, new Runnable() {
                         @Override
@@ -1129,7 +1183,8 @@ public class FocusHabitActivity extends Activity {
         });
         for (final String pkg : ovPkgs) {
             final boolean in = overrides.get(pkg);
-            row(c, SleepUi.appLabel(this, pkg), in ? "対象" : "対象外", in, new Runnable() {
+            rowK(c, 0x130000 + (pkg.hashCode() & 0xFFFF),
+                    SleepUi.appLabel(this, pkg), in ? "対象" : "対象外", in, new Runnable() {
                 @Override
                 public void run() {
                     // 対象 → 対象外 → 自動(削除)
@@ -1299,7 +1354,8 @@ public class FocusHabitActivity extends Activity {
         for (int i = 0; i < windows.size(); i++) {
             final int idx = i;
             final int[] w = windows.get(i);
-            row(c, GateRules.formatMin(w[0]) + " 〜 " + GateRules.formatMin(w[1]),
+            rowK(c, 0x210000 + (((w[0] * 31 + w[1]) * 31 + idx) & 0xFFFF),
+                    GateRules.formatMin(w[0]) + " 〜 " + GateRules.formatMin(w[1]),
                     locked ? "" : "変更", false,
                     locked ? noop() : new Runnable() {
                         @Override
@@ -1491,7 +1547,8 @@ public class FocusHabitActivity extends Activity {
                     + " ・ チェック「" + r.actionLabel + "」"
                     + " ・ 対象: " + gateTargetsText(r)
                     + (r.autoAdvance ? " ・ 毎週15分前倒し" : "");
-            row(c, label, r.enabled ? "入" : "切", r.enabled, new Runnable() {
+            rowK(c, 0x220000 + ((int) (r.id ^ (r.id >>> 16)) & 0xFFFF),
+                    label, r.enabled ? "入" : "切", r.enabled, new Runnable() {
                 @Override
                 public void run() {
                     openGateEditor(r, false);
@@ -1630,7 +1687,8 @@ public class FocusHabitActivity extends Activity {
 
         section(c, "対象アプリ");
         for (final String pkg : new ArrayList<>(d.pkgs)) {
-            row(c, SleepUi.appLabel(this, pkg), "外す", false, new Runnable() {
+            rowK(c, 0x240000 + (pkg.hashCode() & 0xFFFF),
+                    SleepUi.appLabel(this, pkg), "外す", false, new Runnable() {
                 @Override
                 public void run() {
                     d.pkgs.remove(pkg);
@@ -1769,7 +1827,8 @@ public class FocusHabitActivity extends Activity {
             boolean reached = ms != null && ms >= min * 60_000L;
             String label = SleepUi.appLabel(this, pkg)
                     + (usage != null ? "\n" + usage + (reached ? " ・ 上限に到達" : "") : "");
-            row(c, label, min + "分まで", reached, new Runnable() {
+            rowK(c, 0x230000 + (pkg.hashCode() & 0xFFFF),
+                    label, min + "分まで", reached, new Runnable() {
                 @Override
                 public void run() {
                     openCap(pkg, min);
