@@ -3,6 +3,7 @@
     android:accessibilityEventTypes=""
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault"
+    android:canRequestFilterKeyEvents="true"
     android:canRetrieveWindowContent="false"
     android:description="@android:string/ok"
     android:notificationTimeout="1000" />

@@ -78,6 +78,15 @@ public class MinimalOptionsActivity extends Activity {
     private TextView powerSaveStateView;
     private TextView obsidianFolderBadge;
     private TextView pinnedMemoSubView;
+    private TextView aiKeyStateView;
+    private TextView aiKeySubView;
+    private TextView aiKeyLearnStateView;
+    private TextView aiKeyLearnSubView;
+    private TextView aiKeyThemeStateView;
+    private TextView aiKeyGrayStateView;
+    private TextView aiKeyGraySubView;
+    private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int learnPolls;
 
     public static boolean isMinimalPhoneDevice() {
         String model = Build.MODEL;
@@ -359,6 +368,97 @@ public class MinimalOptionsActivity extends Activity {
                         startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
                     } catch (Throwable ignored) {
                     }
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        // 1c. AI key -> E-Ink mode toggle (Razr Fold, like TCL's NXTPAPER key)
+        aiKeyStateView = new TextView(this);
+        aiKeySubView = new TextView(this);
+        root.addView(makeActionRow(
+                "AIボタンでE-Inkモード切替",
+                "AIボタン1回でE-Inkテーマ⇔元のテーマを切り替え（上の「完全消灯制御」のユーザー補助を使います）",
+                aiKeyStateView,
+                aiKeySubView,
+                () -> {
+                    boolean next = !AiKeyToggle.isEnabled(this);
+                    AiKeyToggle.setEnabled(this, next);
+                    if (next && !MinimalSleepService.isEnabled(this)) {
+                        Toast.makeText(this, "ユーザー補助で「Fold Desktop Sleep PowerOff」をONにしてください", Toast.LENGTH_LONG).show();
+                        try {
+                            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        } catch (Throwable ignored) {
+                        }
+                    } else if (next && !AiKeyToggle.hasLearnedKey(this)) {
+                        Toast.makeText(this, "次に「AIボタンを登録」でボタンを覚えさせてください", Toast.LENGTH_LONG).show();
+                    }
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        aiKeyLearnStateView = new TextView(this);
+        aiKeyLearnSubView = new TextView(this);
+        root.addView(makeActionRow(
+                "AIボタンを登録",
+                "押してから30秒以内にAIボタンを1回押すと、そのボタンを覚えます",
+                aiKeyLearnStateView,
+                aiKeyLearnSubView,
+                () -> {
+                    if (!MinimalSleepService.isEnabled(this)) {
+                        Toast.makeText(this, "先にユーザー補助で「Fold Desktop Sleep PowerOff」をONにしてください", Toast.LENGTH_LONG).show();
+                        try {
+                            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        } catch (Throwable ignored) {
+                        }
+                        return;
+                    }
+                    AiKeyToggle.startLearning(this);
+                    Toast.makeText(this, "AIボタンを1回押してください", Toast.LENGTH_SHORT).show();
+                    learnPolls = 0;
+                    pollLearning();
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        aiKeyThemeStateView = new TextView(this);
+        root.addView(makeActionRow(
+                "E-Inkモードで使うテーマ",
+                "タップで「eink テーマ2」と「電子ペーパー」を切り替え",
+                aiKeyThemeStateView,
+                null,
+                () -> {
+                    AiKeyToggle.cycleTargetTheme(this);
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        aiKeyGrayStateView = new TextView(this);
+        aiKeyGraySubView = new TextView(this);
+        root.addView(makeActionRow(
+                "E-Inkモードで画面全体も白黒に",
+                "ほかのアプリも含めて白黒表示（OSの色補正）。初回だけPCからadbで権限を渡す必要があります",
+                aiKeyGrayStateView,
+                aiKeyGraySubView,
+                () -> {
+                    boolean next = !AiKeyToggle.isGrayscaleWanted(this);
+                    AiKeyToggle.setGrayscaleWanted(this, next);
+                    if (next && !AiKeyToggle.canWriteSecureSettings(this)) {
+                        Toast.makeText(this, "権限がまだないので、白黒はadbで権限を渡した後に効きます", Toast.LENGTH_LONG).show();
+                    }
+                    refreshStates();
+                }));
+        root.addView(makeRule(1, 0xFFDDDDDD));
+
+        TextView aiKeyTryBadge = new TextView(this);
+        aiKeyTryBadge.setText("切替 →");
+        styleBadge(aiKeyTryBadge, false);
+        root.addView(makeActionRow(
+                "E-Inkモードを今すぐ切り替える",
+                "AIボタンと同じ切り替えをここから試せます",
+                aiKeyTryBadge,
+                null,
+                () -> {
+                    AiKeyToggle.toggle(this);
+                    refreshStates();
                 }));
         root.addView(makeRule(1, 0xFFDDDDDD));
 
@@ -699,6 +799,29 @@ public class MinimalOptionsActivity extends Activity {
         sleepPowerOffStateView.setText(a11yOn ? "有効" : "許可 →");
         styleBadge(sleepPowerOffStateView, a11yOn);
 
+        boolean aiOn = AiKeyToggle.isEnabled(this);
+        aiKeyStateView.setText(aiOn ? "入 (ON)" : "切 (OFF)");
+        styleBadge(aiKeyStateView, aiOn);
+        aiKeySubView.setText("AIボタン1回でE-Inkテーマと元のテーマを切り替えます。\n" + (!a11yOn
+                ? "ユーザー補助がOFFのため、今はボタンを受け取れません"
+                : (AiKeyToggle.isEinkThemeActive(this) ? "いまはE-Inkモードです" : "いまはカラー表示です")));
+        boolean learning = AiKeyToggle.isLearning();
+        boolean learned = AiKeyToggle.hasLearnedKey(this);
+        aiKeyLearnStateView.setText(learning ? "待機中…" : (learned ? "登録済み" : "登録 →"));
+        styleBadge(aiKeyLearnStateView, learned && !learning);
+        String seen = AiKeyToggle.lastSeenLabel(this);
+        aiKeyLearnSubView.setText("押してから30秒以内にAIボタンを1回押すと覚えます。\n登録キー: " + AiKeyToggle.learnedKeyLabel(this)
+                + (TextUtils.isEmpty(seen) ? "" : "\n最後に受け取った特殊キー: " + seen));
+        aiKeyThemeStateView.setText(AiKeyToggle.themeLabel(AiKeyToggle.getTargetTheme(this)));
+        styleBadge(aiKeyThemeStateView, true);
+        boolean grayWanted = AiKeyToggle.isGrayscaleWanted(this);
+        boolean grayPerm = AiKeyToggle.canWriteSecureSettings(this);
+        aiKeyGrayStateView.setText(grayWanted ? (grayPerm ? "入 (ON)" : "権限待ち") : "切 (OFF)");
+        styleBadge(aiKeyGrayStateView, grayWanted && grayPerm);
+        aiKeyGraySubView.setText("ほかのアプリも含めて白黒にします（OSの色補正）。\n" + (grayPerm
+                ? "権限あり"
+                : "権限なし: adb shell pm grant com.qnaiv.folddesktop android.permission.WRITE_SECURE_SETTINGS"));
+
         boolean qlOn = isQuickLauncherEnabled(this);
         quickLauncherStateView.setText(qlOn ? "入 (ON)" : "切 (OFF)");
         styleBadge(quickLauncherStateView, qlOn);
@@ -735,6 +858,17 @@ public class MinimalOptionsActivity extends Activity {
         boolean psOn = isPowerSaveEnabled(this);
         powerSaveStateView.setText(psOn ? "入 (ON)" : "切 (OFF)");
         styleBadge(powerSaveStateView, psOn);
+    }
+
+    private void pollLearning() {
+        uiHandler.postDelayed(() -> {
+            if (isFinishing()) return;
+            refreshStates();
+            learnPolls++;
+            if (AiKeyToggle.isLearning() && learnPolls < 32) {
+                pollLearning();
+            }
+        }, 1000L);
     }
 
     private View makeActionRow(String title, String subtitle, TextView rightBadge,
