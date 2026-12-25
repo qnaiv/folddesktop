@@ -69,6 +69,7 @@ public class MinimalOptionsActivity extends Activity {
 
     private TextView sleepStateView;
     private TextView sleepPowerOffStateView;
+    private TextView sleepPowerOffSubView;
     private TextView quickLauncherStateView;
     private TextView stickyMemoStateView;
     private TextView newsTabStateView;
@@ -361,11 +362,12 @@ public class MinimalOptionsActivity extends Activity {
 
         // 1b. Sleep Deep Power-Off Accessibility Helper
         sleepPowerOffStateView = new TextView(this);
+        sleepPowerOffSubView = new TextView(this);
         root.addView(makeActionRow(
                 "スリープ描画後の完全消灯制御",
-                "1.5秒で描画を確定しディスプレイ電源を完全OFF（0mW待機・指紋解除維持）にします",
+                "",
                 sleepPowerOffStateView,
-                null,
+                sleepPowerOffSubView,
                 () -> {
                     try {
                         startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
@@ -813,6 +815,14 @@ public class MinimalOptionsActivity extends Activity {
         boolean a11yOn = MinimalSleepService.isEnabled(this);
         sleepPowerOffStateView.setText(a11yOn ? "有効" : "許可 →");
         styleBadge(sleepPowerOffStateView, a11yOn);
+        String lastSleep = "";
+        try {
+            lastSleep = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString(MinimalDreamService.KEY_LAST_RESULT, "");
+        } catch (Throwable ignored) {
+        }
+        sleepPowerOffSubView.setText("1.5秒で描画を確定しディスプレイ電源を完全OFF（0mW待機・指紋解除維持）にします"
+                + (lastSleep == null || lastSleep.isEmpty() ? "" : "\n前回のスリープ: " + lastSleep));
 
         boolean aiOn = AiKeyToggle.isEnabled(this);
         aiKeyStateView.setText(aiOn ? "入 (ON)" : "切 (OFF)");

@@ -15,6 +15,8 @@ import android.service.dreams.DreamService;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -78,6 +80,26 @@ public class MinimalDreamService extends DreamService {
     private final Runnable einkRefreshRunnable = this::triggerEinkFullRefresh;
     private final Runnable deepSleepRunnable = this::enterDeepSleepAfterDraw;
     private final Runnable watchdogFinishRunnable = this::finishSafely;
+    private final Runnable lockFailedFinishRunnable = this::finishAfterLockFailed;
+
+    /** Last outcome of a sleep, shown on the Minimal options screen. */
+    public static final String KEY_LAST_RESULT = "sleep_last_result";
+    private static final String OPTS_PREFS = "minimal_opts";
+    private static final int LOCK_RETRIES = 4;
+    private static final long LOCK_RETRY_MS = 500L;
+    private static final long DEFAULT_SCREEN_OFF_MS = 60_000L;
+    private static final long MAX_LOCK_FAILED_WAIT_MS = 10L * 60L * 1000L;
+
+    /**
+     * True from the start of the sleep sequence until the screen has been turned off (or the
+     * turn-off has given up). A non-interactive dream wakes the phone on ANY input event, and the
+     * release of the button that put the phone to sleep, a stray touch or a re-delivered key can
+     * reach this window in the first moment. While settling, all input is swallowed.
+     */
+    private boolean settling = false;
+    private long sequenceStartedAt = 0L;
+    private int lockAttempts = 0;
+    private final Set<Integer> keysDownInDream = new HashSet<>();
 
     @Override
     public void onAttachedToWindow() {
@@ -316,20 +338,28 @@ public class MinimalDreamService extends DreamService {
      * Mirrors Minimal Phone's stock MyDreamService:
      * 1) 500ms: full GC16 E-Ink refresh (DisplayManager.setRefreshMode(5)) to clear ghosting.
      * 2) 1500ms: transition from Dreaming (Display State=ON) to Asleep (Display State=OFF, 0 mW)
-     *    via MinimalSleepService.lockScreenNow() -> PowerManager.goToSleep(), with finish() fallback
-     *    and 2500ms watchdog so the device can NEVER stay stuck in Dreaming overnight.
+     *    via MinimalSleepService.lockScreenNow() -> PowerManager.goToSleep(), retried a few times.
+     * 3) If the screen still cannot be turned off, the dream ends only after the screen timeout,
+     *    because ending it earlier makes Android wake the phone up again (DREAM_FINISHED). This
+     *    still means the device can never stay stuck in Dreaming overnight.
+     * Until the screen is off, input is swallowed so a stray key release or touch cannot wake it.
      */
     private void scheduleSleepSequence() {
         cancelSleepSequence();
+        settling = true;
+        sequenceStartedAt = android.os.SystemClock.uptimeMillis();
+        lockAttempts = 0;
+        keysDownInDream.clear();
         mainHandler.postDelayed(einkRefreshRunnable, 500L);
         mainHandler.postDelayed(deepSleepRunnable, 1500L);
-        mainHandler.postDelayed(watchdogFinishRunnable, 2500L);
     }
 
     private void cancelSleepSequence() {
+        settling = false;
         mainHandler.removeCallbacks(einkRefreshRunnable);
         mainHandler.removeCallbacks(deepSleepRunnable);
         mainHandler.removeCallbacks(watchdogFinishRunnable);
+        mainHandler.removeCallbacks(lockFailedFinishRunnable);
     }
 
     private void triggerEinkFullRefresh() {
@@ -348,6 +378,7 @@ public class MinimalDreamService extends DreamService {
         try {
             if (Settings.Secure.getInt(getContentResolver(), "isDream", 0) == 1) {
                 isPreviewMode = true;
+                settling = false;
                 try {
                     Settings.Secure.putInt(getContentResolver(), "isDream", 0);
                 } catch (Throwable ignored) {
@@ -356,9 +387,46 @@ public class MinimalDreamService extends DreamService {
             }
         } catch (Throwable ignored) {
         }
-        if (!MinimalSleepService.lockScreenNow()) {
-            finishSafely();
+        lockAttempts++;
+        if (MinimalSleepService.lockScreenNow()) {
+            // The screen is going off. The dream is stopped by the system; finishing it later is
+            // harmless because the phone is already asleep.
+            settling = false;
+            saveLastResult("消灯できました");
+            mainHandler.postDelayed(watchdogFinishRunnable, 1000L);
+            return;
         }
+        if (lockAttempts < LOCK_RETRIES) {
+            // The accessibility helper may still be connecting (e.g. right after an update).
+            mainHandler.postDelayed(deepSleepRunnable, LOCK_RETRY_MS);
+            return;
+        }
+        // Could not turn the screen off. Do NOT finish() now: ending a dream before the screen
+        // timeout has run out makes Android wake the phone up again (DREAM_FINISHED), which is
+        // exactly the "wakes up right away" bug. Keep the sleep frame and end the dream only
+        // once the screen timeout has passed, so the phone then goes to sleep instead.
+        settling = false;
+        saveLastResult(MinimalSleepService.isEnabled(this)
+                ? "消灯に失敗（ユーザー補助が応答しません）"
+                : "消灯に失敗（ユーザー補助「Fold Desktop Sleep PowerOff」がOFF）");
+        long elapsed = android.os.SystemClock.uptimeMillis() - sequenceStartedAt;
+        long wait = Math.max(2000L, screenOffTimeoutMs() - elapsed + 2000L);
+        mainHandler.postDelayed(lockFailedFinishRunnable, wait);
+    }
+
+    private long screenOffTimeoutMs() {
+        long t = DEFAULT_SCREEN_OFF_MS;
+        try {
+            t = Settings.System.getLong(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT,
+                    DEFAULT_SCREEN_OFF_MS);
+        } catch (Throwable ignored) {
+        }
+        if (t <= 0) t = DEFAULT_SCREEN_OFF_MS;
+        return Math.min(t, MAX_LOCK_FAILED_WAIT_MS);
+    }
+
+    private void finishAfterLockFailed() {
+        finishSafely();
     }
 
     private void finishSafely() {
@@ -369,6 +437,80 @@ public class MinimalDreamService extends DreamService {
             finish();
         } catch (Throwable ignored) {
         }
+    }
+
+    private void saveLastResult(String text) {
+        try {
+            String when = new SimpleDateFormat("M/d HH:mm", Locale.JAPAN).format(new Date());
+            getSharedPreferences(OPTS_PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(KEY_LAST_RESULT, when + " " + text).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---- input guard ------------------------------------------------------------------------
+
+    /**
+     * Returns true when the key event must not wake the dream: everything while settling, and the
+     * release (or auto-repeat) of a key whose press happened before the dream started, such as
+     * the sleep button itself.
+     */
+    private boolean swallowKey(KeyEvent event) {
+        if (event == null) return true;
+        int code = event.getKeyCode();
+        int action = event.getAction();
+        if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            keysDownInDream.add(code);
+            if (settling) {
+                return true;
+            }
+            return false;
+        }
+        if (!keysDownInDream.contains(code)) {
+            return true;
+        }
+        if (action == KeyEvent.ACTION_UP) {
+            keysDownInDream.remove(code);
+        }
+        return settling;
+    }
+
+    private void noteWokenBy(String what) {
+        saveLastResult("「" + what + "」で解除");
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (swallowKey(event)) return true;
+        noteWokenBy("キー " + KeyEvent.keyCodeToString(event.getKeyCode()));
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchKeyShortcutEvent(KeyEvent event) {
+        if (swallowKey(event)) return true;
+        return super.dispatchKeyShortcutEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (settling) return true;
+        if (event != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            noteWokenBy("タッチ");
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTrackballEvent(MotionEvent event) {
+        if (settling) return true;
+        return super.dispatchTrackballEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (settling) return true;
+        return super.dispatchGenericMotionEvent(event);
     }
 
     private View makeRule(int heightPx, int color, int bottomMarginPx) {
